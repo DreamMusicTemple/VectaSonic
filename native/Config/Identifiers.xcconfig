@@ -1,0 +1,29 @@
+// Vektur Sonic — identifiers and signing (single source of truth).
+// Follows the scheme already used by Vektur Drum:
+//   bundle prefix com.dreammusictemple · AU manufacturer DMTp · group.com.dreammusictemple.<app>
+//
+// No secrets live here. DEVELOPMENT_TEAM is the public 10-character Team ID;
+// set it locally in Xcode or pass it from CI (secret APPLE_TEAM_ID).
+
+DEVELOPMENT_TEAM = $(inherited)
+CODE_SIGN_STYLE = Automatic
+
+// App
+VS_APP_BUNDLE_ID = com.dreammusictemple.vektursonic
+// AUv3 extension (must be prefixed by the app's ID)
+VS_AU_BUNDLE_ID = com.dreammusictemple.vektursonic.au
+// Shared container for presets/state between the app and the AUv3 extension
+VS_APP_GROUP = group.com.dreammusictemple.vektursonic
+
+// Audio Unit component description (aumu = instrument)
+VS_AU_TYPE = aumu
+VS_AU_SUBTYPE = vkso
+VS_AU_MANUFACTURER = DMTp
+
+// Versioning — web build is 0.13; bump CURRENT_PROJECT_VERSION for every TestFlight upload
+MARKETING_VERSION = 0.13.0
+CURRENT_PROJECT_VERSION = 1
+
+IPHONEOS_DEPLOYMENT_TARGET = 16.0
+TARGETED_DEVICE_FAMILY = 1,2
+SWIFT_VERSION = 5.0
