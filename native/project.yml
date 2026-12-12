@@ -1,0 +1,116 @@
+# VectaSonic native project, described for XcodeGen (https://github.com/yonaskolb/XcodeGen).
+#   brew install xcodegen
+#   cd native && ./sync_web.sh && xcodegen
+# then open VectaSonic.xcodeproj and choose your team under Signing & Capabilities for all three targets.
+name: VectaSonic
+options:
+  bundleIdPrefix: com.dreammusictemple
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    MARKETING_VERSION: "0.13.0"
+    CURRENT_PROJECT_VERSION: "13"
+    SWIFT_VERSION: "5.9"
+    CLANG_CXX_LANGUAGE_STANDARD: "c++17"
+    CLANG_CXX_LIBRARY: "libc++"
+    TARGETED_DEVICE_FAMILY: "1,2"
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+targets:
+  VectaSonicKit:
+    type: framework
+    platform: iOS
+    sources:
+      - path: Kit
+        excludes: ["**/*.h"]
+      - path: Kit/VectaSonicKit.h
+        headerVisibility: public
+      - path: Kit/VSAudioUnit.h
+        headerVisibility: public
+      - path: Engine
+        excludes: ["test/**"]
+        headerVisibility: project
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dreammusictemple.vektursonic.kit
+        DEFINES_MODULE: YES
+        APPLICATION_EXTENSION_API_ONLY: YES
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
+  VectaSonic:
+    type: application
+    platform: iOS
+    scheme: {}   # shared scheme so xcodebuild (and CI) can archive it
+    sources:
+      - path: App
+        excludes: ["*.entitlements"]
+    dependencies:
+      - target: VectaSonicKit
+      - target: VectaSonicAU
+    info:
+      path: App/Info.plist
+      properties:
+        CFBundleDisplayName: Vektur Sonic
+        # a launch screen key is required for uploads built with the iOS 27 SDK (TN3208); black, so there is no white flash
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        # no UIRequiresFullScreen: deprecated in iPadOS 26 (TN3192). The interface resizes for Split View, Slide Over and Stage Manager.
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortrait]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight, UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown]
+        UIBackgroundModes: [audio]
+        LSApplicationCategoryType: public.app-category.music
+        ITSAppUsesNonExemptEncryption: false
+        # asked only when a layer is set to Audio input, never at launch
+        NSMicrophoneUsageDescription: Vektur Sonic draws incoming audio on the oscilloscope when you set a layer to Audio input. Audio is never recorded or sent anywhere.
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dreammusictemple.vektursonic
+        CODE_SIGN_ENTITLEMENTS: App/VectaSonic.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  VectaSonicAU:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Extension
+        excludes: ["*.entitlements"]
+    dependencies:
+      - target: VectaSonicKit
+        embed: false
+      - sdk: AudioToolbox.framework
+      - sdk: CoreAudioKit.framework
+      - sdk: AVFoundation.framework
+    info:
+      path: Extension/Info.plist
+      properties:
+        CFBundleDisplayName: Vektur Sonic
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.AudioUnit-UI
+          NSExtensionPrincipalClass: VSViewController
+          NSExtensionAttributes:
+            AudioComponents:
+              - type: aumu
+                subtype: Vsnc
+                manufacturer: DMTp
+                name: "Dream Music Temple: Vektur Sonic"
+                description: Vektur Sonic oscilloscope synth
+                version: 1
+                sandboxSafe: true
+                tags: [Synthesizer]
+              # Vektur Sonic FX: the same unit as a music effect, to place after Vecta Vortex (or any source) in AUM and other hosts.
+              # Its input is drawn on the scope: left channel = X, right channel = Y (Global > Input from Vecta Vortex).
+              - type: aumf
+                subtype: Vsfx
+                manufacturer: DMTp
+                name: "Dream Music Temple: Vektur Sonic FX"
+                description: Vektur Sonic oscilloscope, drawing its input
+                version: 1
+                sandboxSafe: true
+                tags: [Effects]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dreammusictemple.vektursonic.au
+        CODE_SIGN_ENTITLEMENTS: Extension/VectaSonicAU.entitlements
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"

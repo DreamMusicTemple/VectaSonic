@@ -8099,7 +8099,7 @@ if (typeof module !== 'undefined') module.exports = ScriptLib;
         h('p', { class: 'brandline' }, h('small', { text: 'DREAM MUSIC TEMPLE' }), h('b', { text: 'VEKTUR SONIC' })),
         h('p', { class: 'read', text: 'Vektur Sonic is an oscilloscope music synthesiser by Dream Music Temple. It turns shapes, 3D objects, text, code and incoming audio into stereo sound that draws itself on an X/Y scope.' }),
         h('p', { class: 'read', text: 'Developer: Dream Music Temple (DMT).' }),
-        h('p', { class: 'read', text: 'Website: [YOUR WEBSITE]' }), h('p', { class: 'read', text: 'Contact: [YOUR CONTACT EMAIL]' }), h('p', { class: 'read', text: 'About the studio: [A FEW LINES ABOUT DREAM MUSIC TEMPLE]' }),
+        h('p', { class: 'read', text: 'Dream Music Temple, under its creative brand DMT CYMATICS, makes music apps, synthesizers and sound-design tools.' }), h('p', { class: 'read', text: 'Website: DreamMusicTemple.com' }), h('p', { class: 'read', text: 'Bug reports or questions: dmtcymatics@humanoid.net' }), h('p', { class: 'read', text: 'Privacy policy: dreammusictemple.github.io/privacy.html' }), h('p', { class: 'read dim', text: '\u00a9 2026 DMT Cymatics / Dream Music Temple. All rights reserved.' }),
         h('p', { class: 'read dim', text: 'Version 0.13. Factory bank: ' + BANK_NAME + ' (' + BANK.length + ' presets). ' + Object.keys(Shapes.lib).length + ' built-in objects.' })
       ] : GUIDE.map(function (g) { return h('section', null, sec(g[0]), g[1].map(function (t) { return h('p', { class: 'read', text: typeof t === 'function' ? t() : t }); })); })));
     m.hidden = false;

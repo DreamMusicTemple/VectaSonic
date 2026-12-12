@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.dreammusictemple.vektursonic</string>
+		<!-- shared with Vecta Vortex: the standalone link (VectaLink.h). Both apps must list it, under the same team. -->
+		<string>group.com.dreammusictemple.link</string>
+	</array>
+</dict>
+</plist>

@@ -1,82 +1,55 @@
-# Vektur Sonic — Apple identifiers, keys and App Group
+# Vektur Sonic: identifiers, keys and App Groups
 
-Everything below follows the scheme already used by Vektur Drum. Config files live in `native/Config/`.
+The full project is in `native/` (XcodeGen `project.yml`). Step-by-step testing and submission: `native/Handover/HANDOVER.md`. Listing text: `native/Handover/APPSTORE.md`.
 
-## Identifiers
+## Identifiers (set in the project; same scheme as Vektur Drum and Vektur VJ)
 
 | What | Value |
 |---|---|
-| App bundle ID | `com.dreammusictemple.vektursonic` |
-| AUv3 extension bundle ID | `com.dreammusictemple.vektursonic.au` |
-| App Group | `group.com.dreammusictemple.vektursonic` |
-| AU component | type `aumu` · subtype `vkso` · manufacturer `DMTp` |
-| AU name (shown in hosts) | `DMT CYMATICS: Vektur Sonic` |
-| AU version integer | `3328` (= 0.13.0; recompute as major<<16 \| minor<<8 \| patch) |
-| Version / build | `0.13.0` / `1` (bump build on every upload) |
-| Min iOS / iPadOS | 16.0 · iPhone + iPad |
-| Privacy policy URL | https://dreammusictemple.github.io/privacy.html (already names Vektur Sonic) |
+| App | `com.dreammusictemple.vektursonic` |
+| AUv3 extension | `com.dreammusictemple.vektursonic.au` |
+| Shared framework | `com.dreammusictemple.vektursonic.kit` (no App ID needed; frameworks aren't registered) |
+| App Group (presets, MIDI map; app + extension) | `group.com.dreammusictemple.vektursonic` |
+| App Group shared with Vecta Vortex (app only) | `group.com.dreammusictemple.link` |
+| AU manufacturer | `DMTp` (same as Vektur Drum, Vektur VJ) |
+| AU instrument | `aumu` / `Vsnc` "Dream Music Temple: Vektur Sonic" |
+| AU music effect | `aumf` / `Vsfx` "Dream Music Temple: Vektur Sonic FX" |
+| Version / build | `0.13.0` / CI uses 13 + run number |
+| Privacy policy URL | https://dreammusictemple.github.io/privacy.html |
 | Support email | dmtcymatics@humanoid.net |
-| Support URL | **needed** — App Store Connect requires a web page, not a mailto. Suggest `https://dreammusictemple.github.io/vektur-sonic.html` once that page exists (same pattern as `vektur-drum.html`). |
+| Support URL | **needed**: a web page, e.g. `vektur-sonic.html` on the website |
 
-Check `vkso` isn't already used by Vektur Modular / Vortex / VJ under `DMTp`; subtypes only need to be unique per manufacturer.
+The manufacturer and subtype codes, and the bundle IDs, are permanent once released.
 
-## Create in the Apple Developer portal (account holder / admin)
+## 1. Apple Developer portal (Certificates, Identifiers & Profiles → Identifiers)
 
-Certificates, Identifiers & Profiles → **Identifiers**:
+1. **App Groups → +** `group.com.dreammusictemple.vektursonic`. Also create `group.com.dreammusictemple.link` if Vecta Vortex hasn't already.
+2. **App IDs → + → App → Explicit** `com.dreammusictemple.vektursonic`. Enable **App Groups** and tick both groups.
+3. **App IDs → + → Explicit** `com.dreammusictemple.vektursonic.au`. Enable **App Groups** and tick `group.com.dreammusictemple.vektursonic`.
 
-1. **App Group** → `+` → App Groups → description "Vektur Sonic", ID `group.com.dreammusictemple.vektursonic`.
-2. **App ID** → `+` → App IDs → App → Explicit → `com.dreammusictemple.vektursonic`. Capabilities: **App Groups** (assign the group above). Nothing else is needed: background audio, microphone and CoreMIDI need no capability.
-3. **App ID** for the extension → Explicit → `com.dreammusictemple.vektursonic.au`. Capabilities: **App Groups** (same group).
+Signing is automatic, so you don't need to make certificates or profiles by hand. Your existing distribution certificate is reused; don't revoke it.
 
-No manual certificates or provisioning profiles are needed: the project uses automatic signing, and Xcode / `xcodebuild -allowProvisioningUpdates` creates them. Don't revoke the existing distribution certificate used by your other Vektur apps; it's reused.
+## 2. App Store Connect
 
-## Create in App Store Connect
+1. **Apps → + → New App**: iOS, "Vektur Sonic", bundle ID `com.dreammusictemple.vektursonic`, SKU e.g. `VEKTURSONIC001`.
+2. **TestFlight → Internal Testing**: make a group and add yourself (no review needed for internal testers).
 
-1. **Apps → `+` → New App**: iOS, name "Vektur Sonic", primary language, bundle ID `com.dreammusictemple.vektursonic`, SKU e.g. `VEKTURSONIC001`.
-2. **App Privacy**: privacy policy URL above. Data collection: **"No, we do not collect data"** is supported by the v0.13 code audit (no analytics, no network calls besides Google Fonts, which the native app will bundle). Re-check if any SDK is added.
-3. **TestFlight → Internal Testing**: create a group and add yourself. Internal builds don't need Beta App Review.
+## 3. API key for the TestFlight workflow
 
-## API key for automated uploads (CI)
+**Users and Access → Integrations → App Store Connect API → Team Keys → +**, role **Admin** (needed so CI can sign with a cloud-managed certificate). Download the `.p8` straight away: Apple lets you download it only once. A team key you already use for your other apps works too.
 
-Users and Access → **Integrations → App Store Connect API → Team Keys → `+`**.
-- Role: **Admin** (needed for cloud-managed distribution signing in CI). "App Manager" works only if you also grant *Access to Cloud Managed Distribution Certificate*.
-- Download the `.p8` **once** — Apple won't let you download it again.
-
-Store as GitHub **repository secrets** (Settings → Secrets and variables → Actions) — never commit them:
+Add these as **repository secrets** in VectaSonic (Settings → Secrets and variables → Actions). Never commit them.
 
 | Secret | Value |
 |---|---|
-| `APPLE_TEAM_ID` | 10-char Team ID (Membership details) |
-| `ASC_KEY_ID` | Key ID shown next to the key |
+| `APPLE_TEAM_ID` | 10-character Team ID (Membership details) |
+| `ASC_KEY_ID` | the key's Key ID |
 | `ASC_ISSUER_ID` | Issuer ID shown above the keys list |
-| `ASC_KEY_P8_BASE64` | `base64 -i AuthKey_XXXX.p8` output |
+| `ASC_KEY_P8_BASE64` | the `.p8` file as base64 (`base64 -i AuthKey_XXXX.p8` on a Mac) |
 
-If you already have a team key for your other Vektur apps, reuse it — keys are team-wide, not per app.
+## 4. Build
 
-## Build & upload (on a Mac, once the native project exists)
+- **Without a Mac:** GitHub → Actions → **TestFlight** → Run workflow. It generates the project, archives with Xcode 26 on a `macos-26` runner, signs and uploads. The build shows in TestFlight after Apple finishes processing it (usually 10–30 minutes). In a private repo, macOS runner minutes count 10× against the plan's allowance.
+- **On a Mac:** `brew install xcodegen`, `cd native && ./sync_web.sh && xcodegen`, open `VectaSonic.xcodeproj`, pick your team, Product → Archive → Distribute App → App Store Connect.
 
-```sh
-xcodebuild -project native/VekturSonic.xcodeproj -scheme VekturSonic \
-  -configuration Release -destination 'generic/platform=iOS' \
-  -archivePath build/VekturSonic.xcarchive archive \
-  DEVELOPMENT_TEAM=$APPLE_TEAM_ID -allowProvisioningUpdates \
-  -authenticationKeyPath AuthKey.p8 -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID
-
-xcodebuild -exportArchive -archivePath build/VekturSonic.xcarchive \
-  -exportOptionsPlist native/Config/ExportOptions.plist -exportPath build/export \
-  -allowProvisioningUpdates -authenticationKeyPath AuthKey.p8 \
-  -authenticationKeyID $ASC_KEY_ID -authenticationKeyIssuerID $ASC_ISSUER_ID
-
-xcrun altool --upload-app -f build/export/*.ipa -t ios \
-  --apiKey $ASC_KEY_ID --apiIssuer $ASC_ISSUER_ID   # key file in ~/.appstoreconnect/private_keys/
-```
-
-## Files in `native/`
-
-- `Config/Identifiers.xcconfig` — IDs, version, team (single source of truth)
-- `Config/VekturSonic.entitlements`, `Config/VekturSonicAU.entitlements` — App Group
-- `Config/App-Info.plist` — mic usage string, background audio, `ITSAppUsesNonExemptEncryption = NO`, file sharing
-- `Config/AU-Info.plist` — AUv3 `AudioComponents`
-- `Config/PrivacyInfo.xcprivacy` — no tracking, no collected data; UserDefaults + file timestamp reasons
-- `Config/ExportOptions.plist` — App Store Connect export
-- `Resources/Assets.xcassets/AppIcon.appiconset` — 1024×1024 opaque icon (iOS generates the other sizes)
+Submitting for App Review is never automatic.

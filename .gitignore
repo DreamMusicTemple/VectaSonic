@@ -1,0 +1,4 @@
+dist/
+native/*.xcodeproj/
+native/Engine/test/vs_test
+.DS_Store
