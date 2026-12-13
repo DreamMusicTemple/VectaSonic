@@ -111,6 +111,6 @@ targets:
                 tags: [Effects]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.dreammusictemple.vektursonic.au
+        PRODUCT_BUNDLE_IDENTIFIER: com.dreammusictemple.vektursonic.auv3
         CODE_SIGN_ENTITLEMENTS: Extension/VectaSonicAU.entitlements
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"

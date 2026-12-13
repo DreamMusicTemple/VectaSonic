@@ -7,7 +7,7 @@ The full project is in `native/` (XcodeGen `project.yml`). Step-by-step testing 
 | What | Value |
 |---|---|
 | App | `com.dreammusictemple.vektursonic` |
-| AUv3 extension | `com.dreammusictemple.vektursonic.au` |
+| AUv3 extension | `com.dreammusictemple.vektursonic.auv3` |
 | Shared framework | `com.dreammusictemple.vektursonic.kit` (no App ID needed; frameworks aren't registered) |
 | App Group (presets, MIDI map; app + extension) | `group.com.dreammusictemple.vektursonic` |
 | App Group shared with Vecta Vortex (app only) | `group.com.dreammusictemple.link` |
@@ -25,7 +25,7 @@ The manufacturer and subtype codes, and the bundle IDs, are permanent once relea
 
 1. **App Groups → +** `group.com.dreammusictemple.vektursonic`. Also create `group.com.dreammusictemple.link` if Vecta Vortex hasn't already.
 2. **App IDs → + → App → Explicit** `com.dreammusictemple.vektursonic`. Enable **App Groups** and tick both groups.
-3. **App IDs → + → Explicit** `com.dreammusictemple.vektursonic.au`. Enable **App Groups** and tick `group.com.dreammusictemple.vektursonic`.
+3. **App IDs → + → Explicit** `com.dreammusictemple.vektursonic.auv3`. Enable **App Groups** and tick `group.com.dreammusictemple.vektursonic`.
 
 Signing is automatic, so you don't need to make certificates or profiles by hand. Your existing distribution certificate is reused; don't revoke it.
 

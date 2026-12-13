@@ -19,7 +19,7 @@ trust Apple's current wording and tell me what it says.
 | What | Identifier |
 |---|---|
 | App | `com.dreammusictemple.vektursonic` |
-| Audio Unit extension | `com.dreammusictemple.vektursonic.au` |
+| Audio Unit extension | `com.dreammusictemple.vektursonic.auv3` |
 | Shared framework | `com.dreammusictemple.vektursonic.kit` |
 | App group (shared presets and MIDI map) | `group.com.dreammusictemple.vektursonic` |
 | App group shared with Vecta Vortex (standalone link) | `group.com.dreammusictemple.link` |
