@@ -17,7 +17,7 @@ The full project is in `native/` (XcodeGen `project.yml`). Step-by-step testing 
 | Version / build | `0.13.0` / CI uses 13 + run number |
 | Privacy policy URL | https://dreammusictemple.github.io/privacy.html |
 | Support email | dmtcymatics@humanoid.net |
-| Support URL | **needed**: a web page, e.g. `vektur-sonic.html` on the website |
+| Support URL | https://dreammusictemple.github.io/vektur-sonic.html#support |
 
 The manufacturer and subtype codes, and the bundle IDs, are permanent once released.
 

@@ -66,8 +66,8 @@ oscilloscope,synth,vector,AUv3,audio unit,XY,lissajous,visual,laser,live code,cy
 _The listing names no other company's product except Vecta Vortex (yours). Blender is not mentioned, because
 its exporter has not been tested in Blender yet._
 
-**Support URL:** needs a web page (App Store Connect rejects a mailto). Suggested: https://dreammusictemple.github.io/vektur-sonic.html, like vektur-drum.html. Support email: dmtcymatics@humanoid.net
-**Marketing URL:** https://dreammusictemple.github.io/ (optional)
+**Support URL:** https://dreammusictemple.github.io/vektur-sonic.html#support
+**Marketing URL:** https://dreammusictemple.github.io/vektur-sonic.html
 **Privacy Policy URL:** https://dreammusictemple.github.io/privacy.html (already names Vektur Sonic)
 
 **Age rating (new questionnaire):** answer None / No to every content and feature question: no violence, no

@@ -21,7 +21,7 @@ Update in place instead of re-auditing. Statuses: PASS · FAIL · BLOCKED · NOT
 | 9 | Apple portal IDs + App Groups | BLOCKED | needs your account (`docs/APPLE-SETUP.md`) |
 | 10 | App Store Connect record | BLOCKED | needs your account |
 | 11 | API key secrets | BLOCKED | needs your account |
-| 12 | Support URL page | NOT TESTED | `vektur-sonic.html` not on the website yet |
+| 12 | Support URL page | PASS | https://dreammusictemple.github.io/vektur-sonic.html (support, FAQ, privacy) |
 | 13 | Xcode compile / archive / upload | NOT TESTED | never compiled; first run of the TestFlight workflow will show errors |
 | 14 | AUv3 in AUM / GarageBand, 30-min soak, Vortex link | REQUIRES PHYSICAL DEVICE | HANDOVER section 5 |
 | 15 | Screenshots (iPad 13", iPhone 6.9") | NOT TESTED | from real builds only |
