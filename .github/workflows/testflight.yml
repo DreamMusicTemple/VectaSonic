@@ -1,6 +1,7 @@
 # Vektur Sonic: build, sign and upload to TestFlight.
 # Runs only when started by hand (Actions > TestFlight > Run workflow), so it never uses macOS minutes on a push.
-# Needs four repository secrets: APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8_BASE64 (see docs/APPLE-SETUP.md).
+# Needs repository secrets APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID and the key file as ASC_KEY_P8 (pasted text)
+# or ASC_KEY_P8_BASE64 (see docs/APPLE-SETUP.md).
 # It uploads to TestFlight only. Submitting for App Review stays a manual step in App Store Connect.
 name: TestFlight
 
@@ -31,7 +32,7 @@ jobs:
         run: |
           missing=""
           for s in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID; do [ -n "$(printenv $s)" ] || missing="$missing $s"; done
-          [ -n "${{ secrets.ASC_KEY_P8_BASE64 }}" ] || missing="$missing ASC_KEY_P8_BASE64"
+          [ -n "${{ secrets.ASC_KEY_P8 }}${{ secrets.ASC_KEY_P8_BASE64 }}" ] || missing="$missing ASC_KEY_P8"
           if [ -n "$missing" ]; then echo "::error::Missing repository secrets:$missing"; exit 1; fi
 
       - name: Tools
@@ -40,9 +41,15 @@ jobs:
           brew install xcodegen
 
       - name: API key
+        env:
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
         run: |
           mkdir -p "$RUNNER_TEMP/keys"
-          echo "${{ secrets.ASC_KEY_P8_BASE64 }}" | base64 --decode > "$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8"
+          KEY="$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8"
+          if [ -n "$ASC_KEY_P8" ]; then printf '%s\n' "$ASC_KEY_P8" | tr -d '\r' > "$KEY"
+          else printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode > "$KEY"; fi
+          grep -q 'BEGIN PRIVATE KEY' "$KEY" || { echo "::error::ASC_KEY_P8 does not look like a .p8 key (no BEGIN PRIVATE KEY line)"; exit 1; }
           echo "ASC_KEY_PATH=$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
 
       - name: Generate project

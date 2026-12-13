@@ -45,7 +45,7 @@ Add these as **repository secrets** in VectaSonic (Settings → Secrets and vari
 | `APPLE_TEAM_ID` | 10-character Team ID (Membership details) |
 | `ASC_KEY_ID` | the key's Key ID |
 | `ASC_ISSUER_ID` | Issuer ID shown above the keys list |
-| `ASC_KEY_P8_BASE64` | the `.p8` file as base64 (`base64 -i AuthKey_XXXX.p8` on a Mac) |
+| `ASC_KEY_P8` | the whole text of the `.p8` file, including the `-----BEGIN PRIVATE KEY-----` and `-----END PRIVATE KEY-----` lines (or `ASC_KEY_P8_BASE64` with it base64-encoded) |
 
 ## 4. Build
 
