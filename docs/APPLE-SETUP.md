@@ -9,8 +9,8 @@ The full project is in `native/` (XcodeGen `project.yml`). Step-by-step testing 
 | App | `com.dreammusictemple.vektursonic` |
 | AUv3 extension | `com.dreammusictemple.vektursonic.auv3` |
 | Shared framework | `com.dreammusictemple.vektursonic.kit` (no App ID needed; frameworks aren't registered) |
-| App Group (presets, MIDI map; app + extension) | `group.com.dreammusictemple.vektursonic` |
-| App Group shared with Vecta Vortex (app only) | `group.com.dreammusictemple.link` |
+| App Group (presets, MIDI map; app + extension) | `group.com.dreammusictemple.vektursonicV3` |
+| App Group shared with Vecta Vortex (app only) | `group.com.dreammusictemple.linkV3` |
 | AU manufacturer | `DMTp` (same as Vektur Drum, Vektur VJ) |
 | AU instrument | `aumu` / `Vsnc` "Dream Music Temple: Vektur Sonic" |
 | AU music effect | `aumf` / `Vsfx` "Dream Music Temple: Vektur Sonic FX" |
@@ -23,9 +23,9 @@ The manufacturer and subtype codes, and the bundle IDs, are permanent once relea
 
 ## 1. Apple Developer portal (Certificates, Identifiers & Profiles → Identifiers)
 
-1. **App Groups → +** `group.com.dreammusictemple.vektursonic`. Also create `group.com.dreammusictemple.link` if Vecta Vortex hasn't already.
+1. **App Groups → +** `group.com.dreammusictemple.vektursonicV3`. Also create `group.com.dreammusictemple.linkV3` if Vecta Vortex hasn't already.
 2. **App IDs → + → App → Explicit** `com.dreammusictemple.vektursonic`. Enable **App Groups** and tick both groups.
-3. **App IDs → + → Explicit** `com.dreammusictemple.vektursonic.auv3`. Enable **App Groups** and tick `group.com.dreammusictemple.vektursonic`.
+3. **App IDs → + → Explicit** `com.dreammusictemple.vektursonic.auv3`. Enable **App Groups** and tick `group.com.dreammusictemple.vektursonicV3`.
 
 Signing is automatic, so you don't need to make certificates or profiles by hand. Your existing distribution certificate is reused; don't revoke it.
 

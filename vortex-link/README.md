@@ -25,7 +25,7 @@ On iPad, Safari pauses background tabs, so put the two pages side by side (Split
 
 ## 3. Both native apps standalone — use `VectaLink.h` in Vortex's native app
 iOS has no system-wide way to route one app's audio into another, so the two apps share a small ring buffer in an
-App Group both belong to: **`group.com.dreammusictemple.link`** (both apps must be under the same developer team
+App Group both belong to: **`group.com.dreammusictemple.linkV3`** (both apps must be under the same developer team
 and list that group in their entitlements). Vektur Sonic reads it already. In Vortex (C or C++, works in a JUCE app):
 
 ```cpp
@@ -33,7 +33,7 @@ and list that group in their entitlements). Vektur Sonic reads it already. In Vo
 VectaLinkWriter link;
 
 // once, after the audio device starts (not on the audio thread):
-//   NSURL *dir = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:@"group.com.dreammusictemple.link"];
+//   NSURL *dir = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:@"group.com.dreammusictemple.linkV3"];
 //   create the folder <dir>/VectaLink, then:
 vectalink_writer_open(&link, "<dir>/VectaLink/link.ring", sampleRate);
 

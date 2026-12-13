@@ -5,7 +5,7 @@
 // that both apps belong to, mapped into memory: a header and a ring of interleaved left/right float frames.
 // One writer, any number of readers, no locks: the writer publishes its position with a release store.
 //
-// Both apps need the App Group  group.com.dreammusictemple.link  (same developer team) in their entitlements.
+// Both apps need the App Group  group.com.dreammusictemple.linkV3  (same developer team) in their entitlements.
 // File: <group container>/VectaLink/link.ring
 //
 // Writer, on the audio thread after rendering each buffer (the open and close happen once, off the audio thread):

@@ -13,7 +13,7 @@ public final class VSViewController: AUViewController, AUAudioUnitFactory, WKScr
     private var link: CADisplayLink?
     private var pageReady = false
     private var pendingState: String?
-    private let shared = UserDefaults(suiteName: "group.com.dreammusictemple.vektursonic")
+    private let shared = UserDefaults(suiteName: "group.com.dreammusictemple.vektursonicV3")
 
     // Called by the host (in the extension) to create the Audio Unit.
     public func createAudioUnit(with componentDescription: AudioComponentDescription) throws -> AUAudioUnit {

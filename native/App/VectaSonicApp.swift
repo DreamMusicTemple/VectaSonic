@@ -36,7 +36,7 @@ final class Standalone {
                     try self.engine.start()
                 } catch { print("VectaSonic audio could not start:", error.localizedDescription) }
                 // Vecta Vortex, open at the same time, streams its left and right output through this shared App Group
-                unit.startLink(withAppGroup: "group.com.dreammusictemple.link")
+                unit.startLink(withAppGroup: "group.com.dreammusictemple.linkV3")
                 unit.inputRequested = { [weak self] in self?.openInput() }
                 self.startMIDI()
                 ready(unit)

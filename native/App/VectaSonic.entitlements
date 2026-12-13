@@ -4,9 +4,9 @@
 <dict>
 	<key>com.apple.security.application-groups</key>
 	<array>
-		<string>group.com.dreammusictemple.vektursonic</string>
+		<string>group.com.dreammusictemple.vektursonicV3</string>
 		<!-- shared with Vecta Vortex: the standalone link (VectaLink.h). Both apps must list it, under the same team. -->
-		<string>group.com.dreammusictemple.link</string>
+		<string>group.com.dreammusictemple.linkV3</string>
 	</array>
 </dict>
 </plist>

@@ -21,8 +21,8 @@ trust Apple's current wording and tell me what it says.
 | App | `com.dreammusictemple.vektursonic` |
 | Audio Unit extension | `com.dreammusictemple.vektursonic.auv3` |
 | Shared framework | `com.dreammusictemple.vektursonic.kit` |
-| App group (shared presets and MIDI map) | `group.com.dreammusictemple.vektursonic` |
-| App group shared with Vecta Vortex (standalone link) | `group.com.dreammusictemple.link` |
+| App group (shared presets and MIDI map) | `group.com.dreammusictemple.vektursonicV3` |
+| App group shared with Vecta Vortex (standalone link) | `group.com.dreammusictemple.linkV3` |
 
 - [ ] If any of these is already taken, tell me and I will change it everywhere at once.
 
@@ -40,8 +40,8 @@ project, so changing them after release breaks users' projects.
 - [ ] `cd native && ./sync_web.sh && xcodegen`
 - [ ] Open `VectaSonic.xcodeproj`. For each of the three targets: Signing & Capabilities > Team > your team.
 - [ ] Check that the app and the extension both list the App Groups capability with
-      `group.com.dreammusictemple.vektursonic` ticked, and that the app also has `group.com.dreammusictemple.link`.
-      If Xcode shows a "Fix" or "Register" button, press it. Vecta Vortex's app must join `group.com.dreammusictemple.link` too, under the same team.
+      `group.com.dreammusictemple.vektursonicV3` ticked, and that the app also has `group.com.dreammusictemple.linkV3`.
+      If Xcode shows a "Fix" or "Register" button, press it. Vecta Vortex's app must join `group.com.dreammusictemple.linkV3` too, under the same team.
 - [ ] Build and run on your iPad. Send me any errors exactly as Xcode shows them.
 
 ## 5. Test on the iPad
@@ -124,7 +124,7 @@ project, so changing them after release breaks users' projects.
 - **Input from Vecta Vortex** (Global > Input: Off / Auto / Always on, and the layer that draws it). Parameters 21 and 22; `params.json` now has 415 parameters.
   - Engine (web and C++): Auto switches the chosen layer to draw the input (left = X, right = Y) while a signal arrives, holds 0.6 s, then lets go. `compare.js`: 240 segments, 0 differences.
   - **Vektur Sonic FX**: a second Audio Unit component in the same extension, type `aumf`, subtype `Vsfx`, with a stereo input bus pulled in the render block. Hosts list it under effects; it goes after Vecta Vortex in the chain.
-  - **Standalone link**: `Kit/VectaLink.h` (shared ring buffer in the App Group `group.com.dreammusictemple.link`). `VSAudioUnit` polls it every 5 ms off the audio thread and hands the audio to the render thread through a lock-free ring. Vecta Vortex's native app needs the writer side (same header, three calls; see `vortex-link/README.md`). Tested here between two processes on Linux, not yet on a device.
+  - **Standalone link**: `Kit/VectaLink.h` (shared ring buffer in the App Group `group.com.dreammusictemple.linkV3`). `VSAudioUnit` polls it every 5 ms off the audio thread and hands the audio to the render thread through a lock-free ring. Vecta Vortex's native app needs the writer side (same header, three calls; see `vortex-link/README.md`). Tested here between two processes on Linux, not yet on a device.
   - **Microphone** in the standalone app: opened only when a layer is set to Audio input, after asking permission (`NSMicrophoneUsageDescription` is in the app's Info.plist).
   - Web: the two pages talk through a BroadcastChannel when both are open from dreammusictemple.github.io. Vortex needs the snippet in `vortex-link/vortex-link-web.js`.
 - **Colour schemes**: Phosphor, Amber, Ice, Synthwave (Global > Colours). Interface only.
