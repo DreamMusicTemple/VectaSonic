@@ -2,7 +2,11 @@
 
 Update in place instead of re-auditing. Statuses: PASS · FAIL · BLOCKED · NOT TESTED · REQUIRES PHYSICAL DEVICE.
 
-## State (2026-12-12)
+## State (2026-12-16)
+
+First TestFlight upload: build 0.13.0 (21). Apple warns that from April 2027 uploads need the iOS 27 SDK (Xcode 27).
+
+## Earlier state (2026-12-12)
 
 - Web app v0.13: sources in `src/`, built by `build.py` into `index.html` (build output matches the committed file).
 - Native: XcodeGen project in `native/`. App + AUv3 extension (instrument `Vsnc` and music effect `Vsfx`) + framework. Shared C++ engine (`native/Engine`), web interface in a WKWebView (`native/Kit/Web`); a SwiftUI interface is a later stage.
@@ -18,10 +22,10 @@ Update in place instead of re-auditing. Statuses: PASS · FAIL · BLOCKED · NOT
 | 6 | Privacy manifests (app, extension, framework) | PASS | UserDefaults CA92.1 / 1C8F.1 only |
 | 7 | No network use in native app | PASS | fonts bundled; headless check: 10/10 fonts local, 0 requests |
 | 8 | About page placeholders | PASS | website, contact, privacy filled |
-| 9 | Apple portal IDs + App Groups | BLOCKED | needs your account (`docs/APPLE-SETUP.md`) |
-| 10 | App Store Connect record | BLOCKED | needs your account |
-| 11 | API key secrets | BLOCKED | needs your account |
+| 9 | Apple portal IDs + App Groups | PASS | both App IDs registered with App Groups (checked by the workflow) |
+| 10 | App Store Connect record | PASS | found by the workflow |
+| 11 | API key secrets | PASS | Team Key GitHub CI accepted |
 | 12 | Support URL page | PASS | https://dreammusictemple.github.io/vektur-sonic.html (support, FAQ, privacy) |
-| 13 | Xcode compile / archive / upload | NOT TESTED | never compiled; first run of the TestFlight workflow will show errors |
+| 13 | Xcode compile / archive / upload | PASS | run 49718775945 (16 Dec): Xcode 26.6, iOS 26.5 SDK, build 21 uploaded; signed with the cloud-managed distribution certificate |
 | 14 | AUv3 in AUM / GarageBand, 30-min soak, Vortex link | REQUIRES PHYSICAL DEVICE | HANDOVER section 5 |
 | 15 | Screenshots (iPad 13", iPhone 6.9") | NOT TESTED | from real builds only |
