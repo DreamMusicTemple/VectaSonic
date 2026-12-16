@@ -1,0 +1,92 @@
+# Vektur Sonic: native checks. Started by hand (Actions > Native checks > Run workflow) so it uses macOS minutes only when asked.
+#  1. C++ real-time tests (parameter queue, compile-apart-from-install) under ThreadSanitizer
+#  2. Debug build of the app and the Audio Unit extension for the simulator
+#  3. Audio Unit tests (native/Tests) on an iOS Simulator, optimised Release build, with timings in the summary
+#  4. The render-cost test again with -O3, to compare against Xcode's default Release optimisation (-Os)
+name: Native checks (before audit, measurement only)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  checks:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+
+      - name: Generate project
+        working-directory: native
+        run: |
+          sh ./sync_web.sh
+          xcodegen
+
+      - name: Debug build (app + extension, simulator)
+        working-directory: native
+        run: |
+          set -o pipefail
+          xcodebuild build -project VectaSonic.xcodeproj -scheme VectaSonic -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/debug.log" 2>&1 \
+            || { grep -E "error:" "$RUNNER_TEMP/debug.log" | head -40; exit 1; }
+          grep -cE "warning:" "$RUNNER_TEMP/debug.log" | xargs echo "compiler warnings:"
+          grep -E "warning:" "$RUNNER_TEMP/debug.log" | sed 's#.*/native/##' | sort -u | head -20 || true
+          tail -1 "$RUNNER_TEMP/debug.log"
+
+      - name: Pick a simulator
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "
+          import json,sys
+          d=json.load(sys.stdin)['devices']
+          ios=[(k,v) for k,v in d.items() if 'iOS' in k]
+          ios.sort(key=lambda kv: kv[0], reverse=True)
+          for k,v in ios:
+              for dev in v:
+                  if dev['name'].startswith('iPad') or dev['name'].startswith('iPhone'):
+                      print(dev['udid']); sys.exit()
+          ")
+          echo "UDID=$UDID" >> "$GITHUB_ENV"
+          xcrun simctl list devices available | grep "$UDID"
+
+      - name: Audio Unit tests (Release, simulator)
+        working-directory: native
+        run: |
+          set -o pipefail
+          xcodebuild test -project VectaSonic.xcodeproj -scheme VectaSonicKit -configuration Release \
+            -destination "id=$UDID" > "$RUNNER_TEMP/test.log" 2>&1 || status=$?
+          grep -E "Test Case .*(passed|failed)|error:|\[measure\]|XCTAssert" "$RUNNER_TEMP/test.log" | head -80
+          grep -E "\[measure\]" "$RUNNER_TEMP/test.log" | sed 's/^/Release -Os: /' >> "$RUNNER_TEMP/measure.txt" || true
+          exit ${status:-0}
+
+      - name: Render cost, -Os against -O3 (two runs each)
+        working-directory: native
+        run: |
+          for opt in s 3 s 3; do
+            xcodebuild test -project VectaSonic.xcodeproj -scheme VectaSonicKit -configuration Release \
+              -destination "id=$UDID" -only-testing:VectaSonicKitTests/VSAudioUnitTests/testRenderCost \
+              GCC_OPTIMIZATION_LEVEL=$opt > "$RUNNER_TEMP/opt.log" 2>&1 || true
+            grep -E "\[measure\]" "$RUNNER_TEMP/opt.log" | sed "s/^/GCC_OPTIMIZATION_LEVEL=$opt: /" | tee -a "$RUNNER_TEMP/measure.txt" || true
+          done
+
+      - name: Summary
+        if: always()
+        run: |
+          echo "### Native checks" >> "$GITHUB_STEP_SUMMARY"
+          [ -f "$RUNNER_TEMP/measure.txt" ] && sed 's/^/    /' "$RUNNER_TEMP/measure.txt" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Keep logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-checks-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/debug.log
+            ${{ runner.temp }}/test.log
+            ${{ runner.temp }}/opt.log
+            ${{ runner.temp }}/measure.txt
+          if-no-files-found: ignore
+          retention-days: 7

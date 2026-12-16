@@ -48,6 +48,7 @@ struct InputRing {
 struct Kernel : vs::Host {
     std::unique_ptr<vs::Engine> engine;
     os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    std::atomic<uint32_t> missed { 0 };                 // measurement only
 
     // scope: the audio thread writes whole buffers alternately; the main thread reads the last finished one
     float scope[2][vs::VB * 14];
@@ -133,7 +134,7 @@ struct Kernel : vs::Host {
     // Called on the audio thread. The buffer is rendered in slices of at most 64 frames, so that MIDI, host
     // automation and the timeline (lanes, notes, script pins) land within about a millisecond of where they belong.
     void render(AUAudioFrameCount frames, double sampleTime, float *outL, float *outR, const AURenderEvent *events, const float *busL, const float *busR) {
-        if (!os_unfair_lock_trylock(&lock)) { memset(outL, 0, frames * sizeof(float)); memset(outR, 0, frames * sizeof(float)); return; }
+        if (!os_unfair_lock_trylock(&lock)) { missed.fetch_add(1, std::memory_order_relaxed); memset(outL, 0, frames * sizeof(float)); memset(outR, 0, frames * sizeof(float)); return; }
         if (!engine) { os_unfair_lock_unlock(&lock); memset(outL, 0, frames * sizeof(float)); memset(outR, 0, frames * sizeof(float)); return; }
         double tempo = 0, beatPos = 0; bool haveBeat = false, moving = false;
         if (musicalContext && musicalContext(&tempo, nullptr, nullptr, &beatPos, nullptr, nullptr) && tempo > 0) {
@@ -304,6 +305,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
 - (NSArray<NSNumber *> *)channelCapabilities { return _kernel.isEffect ? @[ @2, @2, @1, @2 ] : @[ @0, @2 ]; }
 - (BOOL)scopeExternal { return _kernel.extOn.load(std::memory_order_relaxed); }
 - (BOOL)linkConnected { return _kernel.linkAlive.load(std::memory_order_relaxed); }
+- (NSUInteger)renderMisses { return _kernel.missed.load(std::memory_order_relaxed); }
 
 #pragma mark - Input from Vecta Vortex and the microphone
 

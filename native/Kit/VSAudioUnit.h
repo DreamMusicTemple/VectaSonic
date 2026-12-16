@@ -19,6 +19,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)startLinkWithAppGroup:(NSString *)group;
 - (void)stopLink;
 
+@property (nonatomic, readonly) NSUInteger renderMisses;
 /// YES while Vecta Vortex is writing to the link.
 @property (nonatomic, readonly) BOOL linkConnected;
 
