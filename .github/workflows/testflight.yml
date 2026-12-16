@@ -127,9 +127,9 @@ jobs:
             SIGN=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" OTHER_CODE_SIGN_FLAGS="--keychain $VS_KEYCHAIN"
                   VS_APP_PROFILE="$VS_APP_PROFILE" VS_AU_PROFILE="$VS_AU_PROFILE")
           else
-            # team's certificate limit reached: sign ad hoc (keeps the entitlements); Apple's cloud-managed
-            # distribution certificate signs the app at export
-            SIGN=(CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="-" CODE_SIGNING_REQUIRED=NO PROVISIONING_PROFILE_SPECIFIER=)
+            # team's certificate limit reached: archive unsigned, then sign ad hoc with codesign below (Xcode's build system
+            # refuses ad hoc for the iOS SDK; codesign does not). Apple's cloud-managed distribution certificate re-signs at export.
+            SIGN=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY= PROVISIONING_PROFILE_SPECIFIER=)
           fi
           echo "Signing: $VS_SIGNING"
           if xcodebuild archive -project VectaSonic.xcodeproj -scheme VectaSonic \
@@ -145,6 +145,14 @@ jobs:
             exit "$status"
           fi
           test -f "$RUNNER_TEMP/VekturSonic.xcarchive/Info.plist" || { echo "::error::The archive is missing its Info.plist."; exit 1; }
+          if [ "$VS_SIGNING" != manual ]; then
+            # ad hoc signatures carry the entitlements (App Groups) that the export keeps when it re-signs; innermost first
+            APP=$(ls -d "$RUNNER_TEMP"/VekturSonic.xcarchive/Products/Applications/*.app | head -1)
+            find "$APP" -depth -name '*.framework' -type d | while read -r f; do codesign -f -s - "$f"; done
+            for x in "$APP"/PlugIns/*.appex; do codesign -f -s - --entitlements Extension/VectaSonicAU.entitlements "$x"; done
+            codesign -f -s - --entitlements App/VectaSonic.entitlements "$APP"
+            for b in "$APP"/PlugIns/*.appex "$APP"; do echo "== $(basename "$b")"; codesign -d --entitlements - --xml "$b" 2>/dev/null | plutil -p - | grep -A3 application-groups; done
+          fi
 
       - name: Export and upload
         run: |
