@@ -67,6 +67,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dreammusictemple.vektursonic
+        PROVISIONING_PROFILE_SPECIFIER: "$(VS_APP_PROFILE)"   # set only by the TestFlight workflow (manual distribution signing)
         CODE_SIGN_ENTITLEMENTS: App/VectaSonic.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
@@ -112,5 +113,6 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dreammusictemple.vektursonic.auv3
+        PROVISIONING_PROFILE_SPECIFIER: "$(VS_AU_PROFILE)"
         CODE_SIGN_ENTITLEMENTS: Extension/VectaSonicAU.entitlements
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"

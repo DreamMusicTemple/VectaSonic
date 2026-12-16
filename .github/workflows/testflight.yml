@@ -2,6 +2,8 @@
 # Runs only when started by hand (Actions > TestFlight > Run workflow), so it never uses macOS minutes on a push.
 # Needs repository secrets APPLE_TEAM_ID, ASC_KEY_ID, ASC_ISSUER_ID and the key file as ASC_KEY_P8 (pasted text)
 # or ASC_KEY_P8_BASE64 (see docs/APPLE-SETUP.md).
+# Signing works like Vektur VJ's: an Apple Distribution certificate and App Store profiles made through the
+# App Store Connect API (tools/ci/asc_signing.py), so no registered devices are needed. Certificates are never revoked.
 # It uploads to TestFlight only. Submitting for App Review stays a manual step in App Store Connect.
 name: TestFlight
 
@@ -20,7 +22,7 @@ concurrency:
 jobs:
   build:
     runs-on: macos-26
-    timeout-minutes: 60
+    timeout-minutes: 75
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -39,18 +41,27 @@ jobs:
         run: |
           xcodebuild -version
           brew install xcodegen
+          python3 -m venv "$RUNNER_TEMP/venv"
+          "$RUNNER_TEMP/venv/bin/pip" -q install pyjwt cryptography requests
+          echo "PY=$RUNNER_TEMP/venv/bin/python" >> "$GITHUB_ENV"
 
       - name: API key
         env:
           ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
           ASC_KEY_P8_BASE64: ${{ secrets.ASC_KEY_P8_BASE64 }}
         run: |
+          # pasted secrets often carry a stray space, newline or Windows line ending; strip them
+          for v in APPLE_TEAM_ID ASC_KEY_ID ASC_ISSUER_ID; do echo "$v=$(printf '%s' "$(printenv $v)" | tr -d '[:space:]')" >> "$GITHUB_ENV"; done
+          ASC_KEY_ID=$(printf '%s' "$ASC_KEY_ID" | tr -d '[:space:]')
           mkdir -p "$RUNNER_TEMP/keys"
           KEY="$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8"
-          if [ -n "$ASC_KEY_P8" ]; then printf '%s\n' "$ASC_KEY_P8" | tr -d '\r' > "$KEY"
+          if [ -n "$ASC_KEY_P8" ]; then
+            # accepts real line breaks, one line with literal \n, or CRLF endings
+            printf '%s\n' "$ASC_KEY_P8" | sed 's/\\n/\
+          /g' | tr -d '\r' | sed 's/^[[:space:]]*//; s/[[:space:]]*$//' | grep -v '^$' > "$KEY"
           else printf '%s' "$ASC_KEY_P8_BASE64" | base64 --decode > "$KEY"; fi
           grep -q 'BEGIN PRIVATE KEY' "$KEY" || { echo "::error::ASC_KEY_P8 does not look like a .p8 key (no BEGIN PRIVATE KEY line)"; exit 1; }
-          echo "ASC_KEY_PATH=$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
+          echo "ASC_KEY_PATH=$KEY" >> "$GITHUB_ENV"
 
       - name: Check API key with Apple
         run: |
@@ -59,8 +70,7 @@ jobs:
           [[ "$ASC_KEY_ID" =~ ^[A-Z0-9]{10}$ ]] || fail "ASC_KEY_ID should be 10 capital letters and digits (it has ${#ASC_KEY_ID} characters). Copy the Key ID column again."
           [[ "$ASC_ISSUER_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || fail "ASC_ISSUER_ID should look like xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (it has ${#ASC_ISSUER_ID} characters). It is shown above the Team Keys list."
           openssl pkey -in "$ASC_KEY_PATH" -noout 2>/dev/null || fail "ASC_KEY_P8 is not a readable private key. Paste the whole .p8 text again, including the BEGIN and END lines."
-          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install pyjwt cryptography
-          "$RUNNER_TEMP/venv/bin/python" - <<'PY'
+          "$PY" - <<'PY'
           import os, sys, time, json, urllib.request, urllib.error, jwt
           kid, iss = os.environ["ASC_KEY_ID"], os.environ["ASC_ISSUER_ID"]
           key = open(os.environ["ASC_KEY_PATH"]).read()
@@ -79,14 +89,24 @@ jobs:
           print("API key: accepted by Apple")
           if not apps["data"]: err("No App Store Connect app with bundle ID com.dreammusictemple.vektursonic. Create it: Apps > + > New App.")
           print("App record: found (%s)" % apps["data"][0]["attributes"]["name"])
-          for bid in ["com.dreammusictemple.vektursonic", "com.dreammusictemple.vektursonic.auv3"]:
-              code, ids = get("bundleIds?filter[identifier]=" + bid + "&include=bundleIdCapabilities")
-              if code != 200 or not [d for d in ids["data"] if d["attributes"]["identifier"] == bid]:
-                  err("App ID %s is not registered. Register it in Certificates, Identifiers & Profiles > Identifiers." % bid)
-              caps = [c["attributes"]["capabilityType"] for c in ids.get("included", [])]
-              if "APP_GROUPS" not in caps: err("App ID %s does not have App Groups switched on." % bid)
-              print("App ID %s: registered, App Groups on" % bid)
           PY
+
+      - name: Restore the saved distribution certificate (encrypted)
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/.vs-signing
+          key: vs-dist-cert-${{ github.run_id }}
+          restore-keys: vs-dist-cert-
+
+      - name: Set up distribution signing (certificate + App Store profiles via the API; no devices needed)
+        run: KEY_PATH="$ASC_KEY_PATH" "$PY" tools/ci/asc_signing.py setup
+
+      - name: Save the new distribution certificate (encrypted) for later runs
+        if: env.VS_CERT_NEW == '1'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/.vs-signing
+          key: vs-dist-cert-${{ github.run_id }}
 
       - name: Generate project
         working-directory: native
@@ -97,37 +117,71 @@ jobs:
       - name: Archive
         working-directory: native
         run: |
+          set -o pipefail
           # build number must rise on every upload; 13 was the last one used by hand
           BUILD=$(( 13 + GITHUB_RUN_NUMBER ))
+          echo "BUILD=$BUILD" >> "$GITHUB_ENV"
           echo "Build number $BUILD"
-          xcodebuild -project VectaSonic.xcodeproj -scheme VectaSonic \
+          if xcodebuild archive -project VectaSonic.xcodeproj -scheme VectaSonic \
             -configuration Release -destination 'generic/platform=iOS' \
-            -archivePath "$RUNNER_TEMP/VekturSonic.xcarchive" archive \
+            -archivePath "$RUNNER_TEMP/VekturSonic.xcarchive" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CURRENT_PROJECT_VERSION="$BUILD" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" OTHER_CODE_SIGN_FLAGS="--keychain $VS_KEYCHAIN" \
+            VS_APP_PROFILE="$VS_APP_PROFILE" VS_AU_PROFILE="$VS_AU_PROFILE" \
+            > "$RUNNER_TEMP/archive.log" 2>&1; then
+            grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" "$RUNNER_TEMP/archive.log" || true
+          else
+            status=$?
+            grep -E "error:|ARCHIVE (SUCCEEDED|FAILED)" "$RUNNER_TEMP/archive.log" | head -60 || true
+            echo "::error::xcodebuild archive failed with exit code $status. The full archive.log is saved as an artifact."
+            exit "$status"
+          fi
+          test -f "$RUNNER_TEMP/VekturSonic.xcarchive/Info.plist" || { echo "::error::The archive is missing its Info.plist."; exit 1; }
 
       - name: Export and upload
-        working-directory: native
         run: |
-          cp ExportOptions.plist "$RUNNER_TEMP/ExportOptions.plist"
-          /usr/libexec/PlistBuddy -c "Add :teamID string $APPLE_TEAM_ID" "$RUNNER_TEMP/ExportOptions.plist"
-          if [ "${{ inputs.upload }}" != "true" ]; then
-            /usr/libexec/PlistBuddy -c "Set :destination export" "$RUNNER_TEMP/ExportOptions.plist"
-          fi
+          set -o pipefail
+          DEST=upload; [ "${{ inputs.upload }}" = "true" ] || DEST=export
+          cat > "$RUNNER_TEMP/ExportOptions.plist" <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>${DEST}</string>
+            <key>teamID</key><string>${APPLE_TEAM_ID}</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>signingCertificate</key><string>Apple Distribution</string>
+            <key>provisioningProfiles</key><dict>
+              <key>com.dreammusictemple.vektursonic</key><string>${VS_APP_PROFILE}</string>
+              <key>com.dreammusictemple.vektursonic.auv3</key><string>${VS_AU_PROFILE}</string>
+            </dict>
+            <key>uploadSymbols</key><true/>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          EOF
           xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/VekturSonic.xcarchive" \
             -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist" -exportPath "$RUNNER_TEMP/export" \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID"
+            -authenticationKeyPath "$ASC_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID" \
+            2>&1 | tee "$RUNNER_TEMP/export.log"
+          if [ "$DEST" = upload ]; then
+            echo "### Uploaded Vektur Sonic build $BUILD to App Store Connect" >> "$GITHUB_STEP_SUMMARY"
+            echo "It appears in TestFlight after Apple finishes processing (usually 10–30 minutes)." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
-      - name: Keep the .ipa (build-only runs)
-        if: ${{ !inputs.upload }}
+      - name: Keep logs (and the .ipa on build-only runs)
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: VekturSonic-ipa
-          path: ${{ runner.temp }}/export/*.ipa
+          name: logs-${{ github.run_number }}
+          path: |
+            ${{ runner.temp }}/archive.log
+            ${{ runner.temp }}/export.log
+            ${{ runner.temp }}/export/*.ipa
+          if-no-files-found: ignore
           retention-days: 7
 
-      - name: Remove key
+      - name: Remove the build keychain and the key (the certificate and profiles stay)
         if: always()
-        run: rm -rf "$RUNNER_TEMP/keys"
+        run: |
+          [ -n "$ASC_KEY_PATH" ] && [ -f "$ASC_KEY_PATH" ] && KEY_PATH="$ASC_KEY_PATH" "${PY:-python3}" tools/ci/asc_signing.py cleanup || true
+          rm -rf "$RUNNER_TEMP/keys"

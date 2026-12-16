@@ -27,7 +27,7 @@ The manufacturer and subtype codes, and the bundle IDs, are permanent once relea
 2. **App IDs → + → App → Explicit** `com.dreammusictemple.vektursonic`. Enable **App Groups** and tick both groups.
 3. **App IDs → + → Explicit** `com.dreammusictemple.vektursonic.auv3`. Enable **App Groups** and tick `group.com.dreammusictemple.vektursonicV3`.
 
-Signing is automatic, so you don't need to make certificates or profiles by hand. Your existing distribution certificate is reused; don't revoke it.
+You don't make certificates or profiles by hand, and no devices need registering: the TestFlight workflow creates one Apple Distribution certificate through the API (kept encrypted between runs) and fresh App Store profiles each run (`tools/ci/asc_signing.py`, the same method as Vektur VJ). It never revokes a certificate. If Apple's limit on distribution certificates is reached it stops and says so.
 
 ## 2. App Store Connect
 
