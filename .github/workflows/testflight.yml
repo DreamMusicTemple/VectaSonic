@@ -52,6 +52,42 @@ jobs:
           grep -q 'BEGIN PRIVATE KEY' "$KEY" || { echo "::error::ASC_KEY_P8 does not look like a .p8 key (no BEGIN PRIVATE KEY line)"; exit 1; }
           echo "ASC_KEY_PATH=$RUNNER_TEMP/keys/AuthKey_$ASC_KEY_ID.p8" >> "$GITHUB_ENV"
 
+      - name: Check API key with Apple
+        run: |
+          fail(){ echo "::error::$1"; exit 1; }
+          [[ "$APPLE_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]] || fail "APPLE_TEAM_ID should be 10 capital letters and digits (it has ${#APPLE_TEAM_ID} characters). Copy it again from Membership details."
+          [[ "$ASC_KEY_ID" =~ ^[A-Z0-9]{10}$ ]] || fail "ASC_KEY_ID should be 10 capital letters and digits (it has ${#ASC_KEY_ID} characters). Copy the Key ID column again."
+          [[ "$ASC_ISSUER_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]] || fail "ASC_ISSUER_ID should look like xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx (it has ${#ASC_ISSUER_ID} characters). It is shown above the Team Keys list."
+          openssl pkey -in "$ASC_KEY_PATH" -noout 2>/dev/null || fail "ASC_KEY_P8 is not a readable private key. Paste the whole .p8 text again, including the BEGIN and END lines."
+          python3 -m venv "$RUNNER_TEMP/venv" && "$RUNNER_TEMP/venv/bin/pip" -q install pyjwt cryptography
+          "$RUNNER_TEMP/venv/bin/python" - <<'PY'
+          import os, sys, time, json, urllib.request, urllib.error, jwt
+          kid, iss = os.environ["ASC_KEY_ID"], os.environ["ASC_ISSUER_ID"]
+          key = open(os.environ["ASC_KEY_PATH"]).read()
+          tok = jwt.encode({"iss": iss, "iat": int(time.time()), "exp": int(time.time()) + 600, "aud": "appstoreconnect-v1"},
+                           key, algorithm="ES256", headers={"kid": kid, "typ": "JWT"})
+          def get(path):
+              r = urllib.request.Request("https://api.appstoreconnect.apple.com/v1/" + path, headers={"Authorization": "Bearer " + tok})
+              try:
+                  with urllib.request.urlopen(r, timeout=30) as f: return 200, json.load(f)
+              except urllib.error.HTTPError as e: return e.code, None
+          def err(m): print("::error::" + m); sys.exit(1)
+          code, apps = get("apps?filter[bundleId]=com.dreammusictemple.vektursonic")
+          if code == 401: err("Apple rejected the API key (401). ASC_KEY_ID, ASC_ISSUER_ID and ASC_KEY_P8 do not belong to the same Team Key, or the key was revoked. Use a key from Users and Access > Integrations > Team Keys (not Individual Keys) and paste all three again.")
+          if code == 403: err("The API key works but its role is too low (403). Give it the Admin role, or make a new Team Key with Admin access.")
+          if code != 200: err("Apple's API answered %d. Try again in a few minutes." % code)
+          print("API key: accepted by Apple")
+          if not apps["data"]: err("No App Store Connect app with bundle ID com.dreammusictemple.vektursonic. Create it: Apps > + > New App.")
+          print("App record: found (%s)" % apps["data"][0]["attributes"]["name"])
+          for bid in ["com.dreammusictemple.vektursonic", "com.dreammusictemple.vektursonic.auv3"]:
+              code, ids = get("bundleIds?filter[identifier]=" + bid + "&include=bundleIdCapabilities")
+              if code != 200 or not [d for d in ids["data"] if d["attributes"]["identifier"] == bid]:
+                  err("App ID %s is not registered. Register it in Certificates, Identifiers & Profiles > Identifiers." % bid)
+              caps = [c["attributes"]["capabilityType"] for c in ids.get("included", [])]
+              if "APP_GROUPS" not in caps: err("App ID %s does not have App Groups switched on." % bid)
+              print("App ID %s: registered, App Groups on" % bid)
+          PY
+
       - name: Generate project
         working-directory: native
         run: |
