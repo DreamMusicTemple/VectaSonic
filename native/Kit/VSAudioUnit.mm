@@ -368,11 +368,11 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
 
 - (AUInternalRenderBlock)internalRenderBlock {
     Kernel *kernel = &_kernel;                           // captured by pointer: no Objective-C in the render block
-    AVAudioPCMBuffer *__unsafe_unretained *spare = &_spare;
+    AVAudioPCMBuffer *__strong *spare = &_spare;          // address of the ivar; the block captures only this C pointer
     return ^AUAudioUnitStatus(AudioUnitRenderActionFlags *actionFlags, const AudioTimeStamp *timestamp, AVAudioFrameCount frameCount,
                               NSInteger outputBusNumber, AudioBufferList *outputData, const AURenderEvent *realtimeEventListHead, AURenderPullInputBlock pullInputBlock) {
         if (outputData->mNumberBuffers < 1) return kAudioUnitErr_FormatNotSupported;
-        AVAudioPCMBuffer *own = *spare;
+        __unsafe_unretained AVAudioPCMBuffer *own = *spare;   // no retain/release on the render thread
         float *left = (float *)outputData->mBuffers[0].mData;
         float *right = outputData->mNumberBuffers > 1 ? (float *)outputData->mBuffers[1].mData : nullptr;
         if (!left) {
