@@ -10,7 +10,8 @@ The certificate is made ONCE: its .p12 is kept between runs in the Actions cache
 
 The certificate and profiles are KEPT (a build waiting in TestFlight or App Review must not be signed with a revoked
 certificate), and this script NEVER revokes a certificate: when Apple's limit on distribution certificates is reached it
-stops and says so. Never prints the key or the certificate.
+falls back to Apple's cloud-managed distribution certificate (VS_SIGNING=cloud: the archive is signed
+ad hoc with its entitlements and re-signed by Apple at export). Never prints the key or the certificate.
 Env: KEY_PATH, ASC_KEY_ID, ASC_ISSUER_ID, APPLE_TEAM_ID, RUNNER_TEMP, GITHUB_ENV, GITHUB_RUN_ID."""
 import base64, hashlib, json, os, plistlib, subprocess, sys, time
 import jwt, requests
@@ -56,6 +57,9 @@ def bundle_id(identifier):
     return found[0]
 
 
+class CertificateLimit(RuntimeError): pass
+
+
 def sh(*a, **k): return subprocess.run(a, check=True, capture_output=True, text=k.pop("text", True), **k)
 
 
@@ -93,7 +97,7 @@ def new_certificate(tmp, run):
     try:
         cert = call("POST", "/certificates", {"data": {"type": "certificates", "attributes": {"certificateType": "DISTRIBUTION", "csrContent": open(csr).read()}}})["data"]
     except RuntimeError as e:
-        raise RuntimeError(f"{e}\nApple would not create another distribution certificate (the team's limit is probably reached). "
+        raise CertificateLimit(f"{e}\nApple would not create another distribution certificate (the team's limit is probably reached). "
                            "This workflow never revokes certificates. In Certificates, Identifiers & Profiles → Certificates, "
                            "revoke one you no longer use (not one a build in TestFlight or App Review relies on), then run again.")
     der = os.path.join(tmp, "dist.cer"); open(der, "wb").write(base64.b64decode(cert["attributes"]["certificateContent"]))
@@ -113,7 +117,10 @@ def setup():
 
         p12, pw, cert = reuse_certificate(tmp)
         if not cert:
-            p12, pw, cert = new_certificate(tmp, run)
+            try: p12, pw, cert = new_certificate(tmp, run)
+            except CertificateLimit as e:
+                print(f"::warning::{e}\nUsing Apple's cloud-managed distribution certificate instead (signed at export; nothing is revoked).")
+                env_out(VS_SIGNING="cloud"); return
             try: save_certificate(p12, pw, cert["id"]); env_out(VS_CERT_NEW="1")
             except Exception as e: print(f"::warning::The new certificate could not be saved for later runs: {str(e)[:150]}")
 
@@ -145,7 +152,7 @@ def setup():
         if problems:
             raise RuntimeError("App Groups missing from the App IDs: " + "; ".join(problems) + ". To fix: Certificates, Identifiers & "
                                "Profiles → Identifiers → the App ID → App Groups → Configure → tick the group → Continue → Save, then run again.")
-        env_out(VS_APP_PROFILE=names["app"], VS_AU_PROFILE=names["au"], VS_KEYCHAIN=kc)
+        env_out(VS_SIGNING="manual", VS_APP_PROFILE=names["app"], VS_AU_PROFILE=names["au"], VS_KEYCHAIN=kc)
     except (RuntimeError, subprocess.CalledProcessError) as e:
         msg = e.stderr if isinstance(e, subprocess.CalledProcessError) else str(e)
         print(f"::error::Signing setup failed: {msg}"); sys.exit(1)
