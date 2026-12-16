@@ -4,7 +4,9 @@ Update in place instead of re-auditing. Statuses: PASS · FAIL · BLOCKED · NOT
 
 ## State (2026-12-16)
 
-First TestFlight upload: build 0.13.0 (21). Apple warns that from April 2027 uploads need the iOS 27 SDK (Xcode 27).
+Latest TestFlight upload: **1.0 (23)**, after the performance and stability audit (docs/AUDIT-2026-12.md). Build 21 appears in App Store Connect as 1.0 (1): XcodeGen had fixed the version numbers, now taken from the project settings.
+
+First TestFlight upload: build 21 (shown as 1.0 (1)). Apple warns that from April 2027 uploads need the iOS 27 SDK (Xcode 27).
 
 ## Earlier state (2026-12-12)
 
