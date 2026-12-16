@@ -1,5 +1,5 @@
-// The VectaSonic interface. In stage 1 this is the existing web interface inside a web view,
-// talking to the native C++ engine. It is also the extension's principal class: the host asks it for the Audio Unit.
+// The Vektur Sonic interface: an HTML interface bundled in the app (Kit/Web), shown in a WKWebView and talking to
+// the native C++ engine. It is also the extension's principal class: the host asks it for the Audio Unit.
 import AudioToolbox
 import CoreAudioKit
 import UIKit
@@ -14,6 +14,11 @@ public final class VSViewController: AUViewController, AUAudioUnitFactory, WKScr
     private var pageReady = false
     private var pendingState: String?
     private let shared = UserDefaults(suiteName: "group.com.dreammusictemple.vektursonicV3")
+    /// Set by the standalone app before the view loads. The interface then offers Keep screen awake.
+    public var isStandalone = false
+    /// Standalone app: called when the user turns Keep screen awake on or off.
+    public var keepAwakeChanged: ((Bool) -> Void)?
+    private var saver = false
 
     // Called by the host (in the extension) to create the Audio Unit.
     public func createAudioUnit(with componentDescription: AudioComponentDescription) throws -> AUAudioUnit {
@@ -29,6 +34,9 @@ public final class VSViewController: AUViewController, AUAudioUnitFactory, WKScr
 
         let config = WKWebViewConfiguration()
         config.userContentController.add(WeakHandler(self), name: "vectasonic")
+        // tells the interface whether it runs in the app (which controls screen sleep) or inside a host
+        config.userContentController.addUserScript(WKUserScript(source: "window.VS_STANDALONE = \(isStandalone ? "true" : "false");",
+                                                                injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.allowsInlineMediaPlayback = true
         let web = WKWebView(frame: view.bounds, configuration: config)
         web.autoresizingMask = [.flexibleWidth, .flexibleHeight]
@@ -53,7 +61,7 @@ public final class VSViewController: AUViewController, AUAudioUnitFactory, WKScr
         super.viewWillAppear(animated)
         if link == nil {
             let l = CADisplayLink(target: WeakTick(self), selector: #selector(WeakTick.tick))
-            l.preferredFramesPerSecond = 30
+            l.preferredFramesPerSecond = saver ? 15 : 30
             l.add(to: .main, forMode: .common)
             link = l
         }
@@ -63,6 +71,7 @@ public final class VSViewController: AUViewController, AUAudioUnitFactory, WKScr
         super.viewDidDisappear(animated)
         link?.invalidate()
         link = nil
+        if isStandalone { keepAwakeChanged?(false) }          // never keep the screen on for a view that is gone
     }
 
     private func connect() {
@@ -90,6 +99,13 @@ public final class VSViewController: AUViewController, AUAudioUnitFactory, WKScr
         if body["t"] as? String == "shared" { if let json = body["json"] as? String { shared?.set(json, forKey: "shared") }; return }
         // presets and banks are shared as files: write one to a temporary folder and open the share sheet
         if body["t"] as? String == "shareFile", let name = body["name"] as? String, let text = body["text"] as? String { shareFile(name: name, text: text); return }
+        // Global > Power: Battery saver halves the scope's data rate; Keep screen awake goes to the app
+        if body["t"] as? String == "power" {
+            saver = (body["saver"] as? Bool) == true
+            link?.preferredFramesPerSecond = saver ? 15 : 30
+            if isStandalone { keepAwakeChanged?((body["awake"] as? Bool) == true) }
+            return
+        }
         guard let unit = audioUnit else { return }
         if let reply = unit.handleMessage(body) as? [String: Any] { send("VectaSonicNative.engine", reply) }
     }

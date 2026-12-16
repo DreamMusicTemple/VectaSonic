@@ -40,8 +40,8 @@
   P(18, 'camera.axisY', 'Camera axis Y', -1, 1, 1, { short: 'Axis Y' });
   P(19, 'camera.axisX', 'Camera axis X', -1, 1, 0, { short: 'Axis X' });
   P(20, 'camera.speed', 'Camera speed', -2, 2, 0.25, { short: 'Speed', unit: ' turns/bar' });
-  /* external input, for example from Vecta Vortex: left channel to X, right channel to Y */
-  P(21, 'input.mode', 'Input from Vecta Vortex', 0, 2, 1, { disc: 1, dec: 0, short: 'Input' });
+  /* external input, for example from Vektur Vortex: left channel to X, right channel to Y */
+  P(21, 'input.mode', 'Input from Vektur Vortex', 0, 2, 1, { disc: 1, dec: 0, short: 'Input' });
   P(22, 'input.layer', 'Input layer', 1, 4, 1, { disc: 1, dec: 0, short: 'Input layer' });
   /* the audio track: plays with the timeline, placed by bars at the project tempo */
   P(23, 'track.volume', 'Audio track volume', 0, 1, 0.8, { pct: 1, short: 'Track volume' });
@@ -145,7 +145,7 @@
     return {
       v: 2, params: p, custom: {}, lanes: [], midi: {}, user: [], chain: { loop: true, withPlay: false, steps: [] }, preset: '', loop: { on: false, a: 0, b: 4 }, bars: 16, lfos: [lfo0(), lfo0(), lfo0(), lfo0()], sel: 0, view: 'quad', tab: 'layer', rate: 48000,
       layers: [{ shape: 'Lissajous 3:2' }, { shape: 'Rose' }, { shape: 'Cube' }, { shape: 'Spiral' }].map(function (L) { L.script = SCRIPT0; L.sliders = []; L.mod = false; L.notes = []; L.pins = []; L.stack = []; L.stackMode = 'par'; L.stackBeats = 4; L.adds = []; L.grid = ['', '', '', '', '', '', '', '']; L.text = { str: 'VEKTUR SONIC', font: 'Vector', depth: 0 }; return L; }),
-      ui: { theme: 'phosphor', code: false, controls: true, timeline: true, keys: false, fs: false, hide: false, opacity: 60, link: true, monitor: true, tlFull: false, draw: true, tlZoom: 1 }
+      ui: { theme: 'phosphor', code: false, controls: true, timeline: true, keys: false, fs: false, hide: false, opacity: 60, link: true, monitor: true, tlFull: false, draw: true, tlZoom: 1, saver: false, awake: false }
     };
   }
   function cleanVals(v) { var o = {}, k; if (v && typeof v === 'object') for (k in v) if (typeof v[k] === 'number' && isFinite(v[k])) o[k] = v[k]; return o; }
@@ -187,6 +187,9 @@
   /* colour schemes for the panels; the scope keeps each layer's own colour */
   var THEMES = [['phosphor', 'Phosphor', '#5CFF8F'], ['amber', 'Amber', '#FFB238'], ['ice', 'Ice', '#4FD8FF'], ['synthwave', 'Synthwave', '#FF5CD6']];
   function applyTheme() { var t = S.ui && S.ui.theme; if (!THEMES.some(function (x) { return x[0] === t; })) t = 'phosphor'; if (t === 'phosphor') document.documentElement.removeAttribute('data-theme'); else document.documentElement.setAttribute('data-theme', t); }
+  /* Global > Power. Battery saver draws the scope at 30 frames a second at screen resolution 1x (the sound is untouched);
+     Keep screen awake is honoured by the standalone app only, and only while it is in front. */
+  function sendPower() { if (hostBridge) try { hostBridge.postMessage({ t: 'power', saver: !!S.ui.saver, awake: !!S.ui.awake }); } catch (e) { /* host not listening */ } }
   function save() { sendSong(); clearTimeout(saveT); saveT = setTimeout(function () { var j = JSON.stringify(S); try { localStorage.setItem(KEY, j); } catch (e) { /* ignore */ } if (hostBridge) try { hostBridge.postMessage({ t: 'state', json: j }); hostBridge.postMessage({ t: 'shared', json: JSON.stringify({ user: S.user, midi: S.midi }) }); } catch (e) { /* host not listening */ } }, 800); }
   function gp(a) { return S.params[a]; }
   function LB(l) { return 100 + (l === undefined ? S.sel : l) * 100; }
@@ -254,7 +257,7 @@
     navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, channelCount: 2 } }).then(function (st) {
       input.stream = st; input.src = ctx.createMediaStreamSource(st); connectInput();
       input.status = 'Input connected: left drives X, right drives Y. A mono source drives both.'; hooks.input();
-    }, function () { input.status = 'Audio input was refused or is blocked on this page.'; hooks.input(); });
+    }, function () { input.status = 'Audio input was refused. To allow it, open Settings > Privacy & Security > Microphone and turn on Vektur Sonic.'; hooks.input(); });
   }
   /* ---------- the audio track ----------
      An audio file plays with the timeline: bar 1 of the project is the start of the file (moved by Offset), at the
@@ -296,7 +299,7 @@
   function trackRestore() { if (TRACK.buf) { trackSend(); return; } dbDo('readonly', function (st) { return st.get('track'); }).then(function (v) { if (v && v.bytes) trackLoad(v.name || 'Audio', v.bytes, false); }, function () { /* no storage here */ }); }
   function trackRemove() { TRACK.name = ''; TRACK.buf = null; TRACK.env = null; TRACK.msg = ''; send({ t: 'trackClear' }); dbDo('readwrite', function (st) { return st.delete('track'); }).catch(function () {}); hooks.track(); }
 
-  /* ---------- link with Vecta Vortex ----------
+  /* ---------- link with Vektur Vortex ----------
      Web: both apps are served from the same address, so two open tabs or windows talk through a BroadcastChannel.
      Vektur Sonic announces itself every second; Vortex (with its link snippet) answers by streaming its left and right
      output in small blocks, which go straight to the engine's input. Native: the app reads the shared link instead. */
@@ -319,7 +322,7 @@
   function linkStatus() {
     var mode = Math.round(gp(21)), layer = Math.round(gp(22));
     if (!mode) return 'Input is off.';
-    var src = NATIVE ? (link.nativeOn ? 'Vecta Vortex is linked (standalone).' : 'Waiting for audio from the host or from Vecta Vortex.') : (performance.now() - link.last < 1500 ? 'Vecta Vortex is linked.' : 'Waiting for Vecta Vortex: open it alongside Vektur Sonic.');
+    var src = NATIVE ? (link.nativeOn ? 'Vektur Vortex is linked (standalone).' : 'Waiting for audio from the host or from Vektur Vortex.') : (performance.now() - link.last < 1500 ? 'Vektur Vortex is linked.' : 'Waiting for Vektur Vortex: open it alongside Vektur Sonic.');
     return src + (link.ext ? ' Drawing it on layer ' + layer + ': left is X, right is Y.' : mode === 2 ? ' Layer ' + layer + ' shows the input (silent until audio arrives).' : '');
   }
   function sendSource(l) {
@@ -501,20 +504,29 @@
     for (i = 0; i < NL; i++) if (gp(LB(i) + 17) >= 0.5) anySolo = true;
     return gp(LB(l) + 16) >= 0.5 ? false : anySolo ? gp(LB(l) + 17) >= 0.5 : true;
   }
-  function frame() {
+  /* The scope is drawn at most 60 times a second (30 with Battery saver), whatever the screen's refresh rate: a 120 Hz
+     iPad no longer does twice the drawing for the same picture. Persistence is time-based, so the trail lasts as long
+     at 30, 60 or 120 frames a second. */
+  var lastDraw = 0;
+  function frame(now) {
     requestAnimationFrame(frame);
     tickTimeline(); tickAnim(); tickChain();
     var c = Scope.c; if (!c) return;
+    now = now || performance.now();
+    var minGap = S.ui.saver ? 1000 / 30 : 1000 / 60;
+    if (lastDraw && now - lastDraw < minGap - 2) return;
+    var frames60 = lastDraw ? Math.min(6, (now - lastDraw) / (1000 / 60)) : 1;
+    lastDraw = now;
     if (Scope.dirty) {
       Scope.dirty = false;
-      var cv = Scope.cv, rc = cv.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+      var cv = Scope.cv, rc = cv.getBoundingClientRect(), dpr = S.ui.saver ? 1 : Math.min(2, window.devicePixelRatio || 1);
       Scope.dpr = dpr; Scope.W = cv.width = Math.max(2, Math.round(rc.width * dpr)); Scope.H = cv.height = Math.max(2, Math.round(rc.height * dpr));
       c.fillStyle = '#000'; c.fillRect(0, 0, Scope.W, Scope.H);
       Scope.last.forEach(function (o) { o.ok = false; });
     }
     var an = gp(2), pers = Math.min(1, gp(3) * 0.8 + an * 0.3);
     c.globalCompositeOperation = 'source-over';
-    Scope.fade = 0.6 - 0.53 * pers;
+    Scope.fade = 1 - Math.pow(1 - (0.6 - 0.53 * pers), frames60);
     c.fillStyle = 'rgba(0,0,0,' + Scope.fade.toFixed(3) + ')';
     c.fillRect(0, 0, Scope.W, Scope.H);
     var R = rects(), q = Scope.q, l;
@@ -870,7 +882,7 @@
       } catch (e) { /* ignore a damaged copy */ }
     },
     getState: function () { return JSON.stringify(S); },
-    setState: function (json) { S = applyState(typeof json === 'string' ? JSON.parse(json) : json); pushAll(); if (hooks.reload) hooks.reload(); }
+    setState: function (json) { S = applyState(typeof json === 'string' ? JSON.parse(json) : json); pushAll(); sendPower(); Scope.dirty = true; if (hooks.reload) hooks.reload(); }
   };
   /* host-facing API (used by a native AUv3 wrapper's web view, or for scripting) */
   window.VectaSonic = {

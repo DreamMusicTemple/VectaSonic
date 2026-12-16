@@ -15,11 +15,13 @@ NS_ASSUME_NONNULL_BEGIN
 /// Standalone app: audio from the microphone or an audio interface, any thread except the render thread.
 - (void)pushInputLeft:(const float *)left right:(nullable const float *)right frames:(NSUInteger)frames sampleRate:(double)sampleRate;
 
-/// Standalone app: start reading the Vecta Vortex link in this App Group (see VectaLink.h). Does nothing without the group.
+/// Standalone app: start reading the Vektur Vortex link in this App Group (see VectaLink.h). Does nothing without the group.
 - (void)startLinkWithAppGroup:(NSString *)group;
 - (void)stopLink;
 
-/// YES while Vecta Vortex is writing to the link.
+/// Buffers rendered as silence because an edit held the engine lock at that moment (diagnostics and tests).
+@property (nonatomic, readonly) NSUInteger renderMisses;
+/// YES while Vektur Vortex is writing to the link.
 @property (nonatomic, readonly) BOOL linkConnected;
 
 /// YES while Global > Input is drawing an external signal (with the scope buffer last taken).

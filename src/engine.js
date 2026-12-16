@@ -463,7 +463,7 @@ function VSEngineFactory() {
       this.viz = new Float32Array(VB * 14); this.vi = 0;
       this.time = 0; this.beat = 0; this.note = 60; this.held = 0; this.mx = 0; this.my = 0; this.regen = 0;
       this.lv = new Float32Array(NL); this.chain = [];
-      /* external input (Vecta Vortex): a ring of samples sent from the page, and the auto-detect state */
+      /* external input (Vektur Vortex): a ring of samples sent from the page, and the auto-detect state */
       this.exL = new Float32Array(16384); this.exR = new Float32Array(16384); this.exW = 0; this.exRd = 0; this.extHold = 0; this.extOn = false;
       this.budget = 600000;   /* script work allowed per second, in loop steps plus function calls */
       /* the timeline lives in the engine: automation lanes, notes and script pins play here, in time with the audio */
@@ -546,7 +546,7 @@ function VSEngineFactory() {
         /* Grid position: the squares typed for one effect slot, 0 = a1 ... 63 = h8 */
         case 'grid': if (L && m.s >= 0 && m.s < 8) { L.gsq[m.s] = (m.sq || []).slice(0, 64).map((v) => Math.max(0, Math.min(63, v | 0))); L.gkS0[m.s] = -1; } break;
         case 'ext': {
-          /* samples from Vecta Vortex arriving through the page (web link); the ring keeps about a third of a second */
+          /* samples from Vektur Vortex arriving through the page (web link); the ring keeps about a third of a second */
           const l = m.l, r = m.r || m.l, n = Math.min(l.length, 16384);
           for (let i = 0; i < n; i++) { const k = this.exW & 16383; this.exL[k] = l[i]; this.exR[k] = r[i]; this.exW++; }
           if (this.exW - this.exRd > 12288) this.exRd = this.exW - 2048;

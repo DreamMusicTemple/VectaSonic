@@ -3,6 +3,7 @@
 import AVFoundation
 import CoreMIDI
 import SwiftUI
+import UIKit
 import VectaSonicKit
 
 @main
@@ -24,7 +25,7 @@ final class Standalone {
         AUAudioUnit.registerSubclass(VSAudioUnit.self, as: desc, name: "Dream Music Temple: Vektur Sonic (in app)", version: 1)
         AVAudioUnit.instantiate(with: desc, options: []) { node, error in
             DispatchQueue.main.async {
-                guard let node = node, let unit = node.auAudioUnit as? VSAudioUnit else { print("VectaSonic could not start:", error?.localizedDescription ?? "unknown error"); ready(nil); return }
+                guard let node = node, let unit = node.auAudioUnit as? VSAudioUnit else { print("Vektur Sonic could not start:", error?.localizedDescription ?? "unknown error"); ready(nil); return }
                 self.node = node
                 self.unit = unit
                 do {
@@ -34,14 +35,74 @@ final class Standalone {
                     self.engine.attach(node)
                     self.engine.connect(node, to: self.engine.mainMixerNode, format: node.outputFormat(forBus: 0))
                     try self.engine.start()
-                } catch { print("VectaSonic audio could not start:", error.localizedDescription) }
-                // Vecta Vortex, open at the same time, streams its left and right output through this shared App Group
+                } catch { print("Vektur Sonic audio could not start:", error.localizedDescription) }
+                // Vektur Vortex, open at the same time, streams its left and right output through this shared App Group
                 unit.startLink(withAppGroup: "group.com.dreammusictemple.linkV3")
                 unit.inputRequested = { [weak self] in self?.openInput() }
                 self.startMIDI()
+                self.observeLifecycle()
                 ready(unit)
             }
         }
+    }
+
+    // ---- audio session and app lifecycle ----
+    // A phone call, Siri or an alarm interrupts the session; a new output (headphones, Bluetooth, an interface) makes
+    // AVAudioEngine stop and post a configuration change; iOS may also reset its audio services. In each case the engine
+    // is started again, so Vektur Sonic never stays silent until it is relaunched. The audio unit, its state and the
+    // interface are kept: nothing is rebuilt that does not have to be.
+    private var observing = false
+    private func observeLifecycle() {
+        guard !observing else { return }
+        observing = true
+        let nc = NotificationCenter.default, session = AVAudioSession.sharedInstance()
+        nc.addObserver(forName: AVAudioSession.interruptionNotification, object: session, queue: .main) { [weak self] note in
+            guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+                  AVAudioSession.InterruptionType(rawValue: raw) == .ended else { return }
+            self?.restartAudio()
+        }
+        nc.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main) { [weak self] _ in self?.restartAudio() }
+        nc.addObserver(forName: AVAudioSession.mediaServicesWereResetNotification, object: session, queue: .main) { [weak self] _ in self?.recoverFromReset() }
+        nc.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            self?.applyKeepAwake()
+            if self?.engine.isRunning == false { self?.restartAudio() }
+        }
+        nc.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.applyKeepAwake(active: false) }
+    }
+    private func restartAudio() {
+        guard unit != nil, !engine.isRunning else { return }
+        do {
+            try AVAudioSession.sharedInstance().setActive(true)
+            engine.prepare()
+            try engine.start()
+        } catch { print("Vektur Sonic could not restart audio:", error.localizedDescription) }
+    }
+    // After a media-services reset every audio object is stale: set the session up again and rebuild the graph.
+    private func recoverFromReset() {
+        guard let node = node else { return }
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try session.setCategory(inputOpen ? .playAndRecord : .playback, mode: .default,
+                                    options: inputOpen ? [.mixWithOthers, .defaultToSpeaker, .allowBluetoothA2DP] : [.mixWithOthers])
+            try session.setActive(true)
+            engine.stop()
+            if inputOpen { engine.inputNode.removeTap(onBus: 0); inputOpen = false }
+            engine.detach(node)
+            engine.attach(node)
+            engine.connect(node, to: engine.mainMixerNode, format: node.outputFormat(forBus: 0))
+            engine.prepare()
+            try engine.start()
+        } catch { print("Vektur Sonic could not recover after an audio reset:", error.localizedDescription) }
+    }
+
+    // ---- Keep screen awake (Global > Power) ----
+    // The idle timer is switched off only while the user asked for it AND the app is in front; it is always
+    // handed back to the system when the app goes to the background or the setting is turned off.
+    private var keepAwake = false
+    func setKeepAwake(_ on: Bool) { keepAwake = on; applyKeepAwake() }
+    private func applyKeepAwake(active: Bool? = nil) {
+        let inFront = active ?? (UIApplication.shared.applicationState == .active)
+        UIApplication.shared.isIdleTimerDisabled = keepAwake && inFront
     }
 
     // MIDI devices (USB, Bluetooth, network) play the standalone app directly; in a host the host sends MIDI instead.
@@ -106,7 +167,7 @@ final class Standalone {
             try engine.start()
             inputOpen = true
         } catch {
-            print("VectaSonic could not open audio input:", error.localizedDescription)
+            print("Vektur Sonic could not open audio input:", error.localizedDescription)
             try? engine.start()
         }
     }
@@ -115,6 +176,8 @@ final class Standalone {
 struct SynthView: UIViewControllerRepresentable {
     func makeUIViewController(context: Context) -> VSViewController {
         let controller = VSViewController()
+        controller.isStandalone = true                      // shows Keep screen awake (in a host, the host decides)
+        controller.keepAwakeChanged = { on in Standalone.shared.setKeepAwake(on) }
         Standalone.shared.start { unit in controller.audioUnit = unit }
         return controller
     }

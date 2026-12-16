@@ -3,7 +3,11 @@
 // Threads. The engine is touched from two places: the render block (audio thread) and handleMessage: (main thread).
 // A single os_unfair_lock guards it. The main thread takes the lock; the audio thread only ever TRIES it and
 // renders silence for that one buffer if an edit is in progress, so the audio thread never waits.
-// Compiling scripts and copying tables happen on the main thread. The render path allocates nothing.
+// To keep that rare, the lock is held only for short installs:
+//  - parameter changes (sliders, host automation) go through a lock-free queue the render thread drains;
+//  - scripts are compiled before the lock is taken, and the scripts they replace are freed after it is released;
+//  - audio-track memory is allocated and freed outside the lock.
+// Every skipped buffer is counted (renderMisses). The render path allocates nothing.
 
 #import "VSAudioUnit.h"
 #import <os/lock.h>
@@ -11,11 +15,12 @@
 #include <string>
 #include <vector>
 #include "../Engine/VSEngine.hpp"
+#include "../Engine/VSParamQueue.hpp"
 #include "VectaLink.h"
 
 namespace {
 
-// One producer, one consumer, no locks: carries input audio from a non-audio thread (the Vecta Vortex link reader,
+// One producer, one consumer, no locks: carries input audio from a non-audio thread (the Vektur Vortex link reader,
 // or the microphone tap in the standalone app) to the render thread. 32768 frames, about two thirds of a second at 48 kHz.
 struct InputRing {
     static const uint32_t N = 32768;
@@ -48,6 +53,8 @@ struct InputRing {
 struct Kernel : vs::Host {
     std::unique_ptr<vs::Engine> engine;
     os_unfair_lock lock = OS_UNFAIR_LOCK_INIT;
+    vs::ParamQueue<1024> params;                        // interface and host -> audio thread, lock-free
+    std::atomic<uint32_t> missed { 0 };                 // buffers rendered as silence because an edit held the lock
 
     // scope: the audio thread writes whole buffers alternately; the main thread reads the last finished one
     float scope[2][vs::VB * 14];
@@ -68,7 +75,7 @@ struct Kernel : vs::Host {
     std::atomic<bool> scopePlaying { false };
     bool hostWasMoving = false;
 
-    // input: the host's input bus (Vektur Sonic FX), else the Vecta Vortex link, else the microphone (standalone app)
+    // input: the host's input bus (Vektur Sonic FX), else the Vektur Vortex link, else the microphone (standalone app)
     InputRing ring[2];                                  // 0: link, 1: microphone
     float inL[4096], inR[4096];
     std::atomic<double> rate { 48000 };
@@ -117,6 +124,17 @@ struct Kernel : vs::Host {
             ccW.store(w + 1, std::memory_order_release);
         }
     }
+    // under the engine lock (render thread or main thread): apply queued parameter changes in order
+    void drainParams() {
+        params.drain([this](const vs::ParamEvent &e) {
+            engine->setParam(e.a, e.v, e.immediate != 0);
+            if (e.notify) {
+                const uint32_t w = paramW.load(std::memory_order_relaxed);
+                paramQueue[w & 255].store((uint32_t)e.a, std::memory_order_release);
+                paramW.store(w + 1, std::memory_order_release);
+            }
+        });
+    }
     void hostParam(AUParameterAddress address, float value) {
         if (address >= vs::NP) return;
         engine->setParam((int)address, value, false);
@@ -133,8 +151,9 @@ struct Kernel : vs::Host {
     // Called on the audio thread. The buffer is rendered in slices of at most 64 frames, so that MIDI, host
     // automation and the timeline (lanes, notes, script pins) land within about a millisecond of where they belong.
     void render(AUAudioFrameCount frames, double sampleTime, float *outL, float *outR, const AURenderEvent *events, const float *busL, const float *busR) {
-        if (!os_unfair_lock_trylock(&lock)) { memset(outL, 0, frames * sizeof(float)); memset(outR, 0, frames * sizeof(float)); return; }
+        if (!os_unfair_lock_trylock(&lock)) { missed.fetch_add(1, std::memory_order_relaxed); memset(outL, 0, frames * sizeof(float)); memset(outR, 0, frames * sizeof(float)); return; }
         if (!engine) { os_unfair_lock_unlock(&lock); memset(outL, 0, frames * sizeof(float)); memset(outR, 0, frames * sizeof(float)); return; }
+        drainParams();
         double tempo = 0, beatPos = 0; bool haveBeat = false, moving = false;
         if (musicalContext && musicalContext(&tempo, nullptr, nullptr, &beatPos, nullptr, nullptr) && tempo > 0) {
             haveBeat = true;
@@ -195,7 +214,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
     AUAudioUnitBus *_outputBus;
     AUAudioUnitBusArray *_inputBusArray;         // only for Vektur Sonic FX (a music effect): the audio it draws
     AUAudioUnitBus *_inputBus;
-    dispatch_source_t _linkTimer;                // reads the Vecta Vortex link (standalone app)
+    dispatch_source_t _linkTimer;                // reads the Vektur Vortex link (standalone app)
     BOOL _linkWas;
     AVAudioPCMBuffer *_spare;                    // used when the host passes no output memory
     AUParameterTree *_tree;
@@ -283,8 +302,10 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
     // Called for every change: from the interface (main thread) and from the host (any non-render thread).
     _tree.implementorValueObserver = ^(AUParameter *param, AUValue value) {
         if (param.address >= vs::NP) return;
-        if (unit->_applyingFromInterface) return;        // already applied under the lock in handleMessage:
-        os_unfair_lock_lock(&kernel->lock);
+        if (unit->_applyingFromInterface) return;        // already applied in handleMessage:
+        ((float *)unit->_allParams.mutableBytes)[param.address] = value;
+        if (kernel->params.push({ (int32_t)param.address, value, 0, 1 })) return;   // the render thread applies it and tells the interface
+        os_unfair_lock_lock(&kernel->lock);              // queue full: apply it here
         if (kernel->engine) kernel->engine->setParam((int)param.address, value, false);
         ((float *)unit->_allParams.mutableBytes)[param.address] = value;
         const uint32_t w = kernel->paramW.load(std::memory_order_relaxed);
@@ -304,15 +325,16 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
 - (NSArray<NSNumber *> *)channelCapabilities { return _kernel.isEffect ? @[ @2, @2, @1, @2 ] : @[ @0, @2 ]; }
 - (BOOL)scopeExternal { return _kernel.extOn.load(std::memory_order_relaxed); }
 - (BOOL)linkConnected { return _kernel.linkAlive.load(std::memory_order_relaxed); }
+- (NSUInteger)renderMisses { return _kernel.missed.load(std::memory_order_relaxed); }
 
-#pragma mark - Input from Vecta Vortex and the microphone
+#pragma mark - Input from Vektur Vortex and the microphone
 
 - (void)pushInputLeft:(const float *)left right:(const float *)right frames:(NSUInteger)frames sampleRate:(double)sampleRate {
     if (!left || frames == 0) return;
     _kernel.ring[1].push(left, right, (uint32_t)frames, sampleRate, _kernel.rate.load(std::memory_order_relaxed));
 }
 
-// Standalone only. Polls the shared link file that Vecta Vortex writes (see VectaLink.h) every 5 ms on a background queue.
+// Standalone only. Polls the shared link file that Vektur Vortex writes (see VectaLink.h) every 5 ms on a background queue.
 - (void)startLinkWithAppGroup:(NSString *)group {
     if (_linkTimer) return;
     NSURL *dir = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:group];
@@ -385,7 +407,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
         }
         float scratch[4096];
         if (!right) { if (frameCount > 4096) return kAudioUnitErr_TooManyFramesToProcess; right = scratch; }
-        // Vektur Sonic FX: pull the audio coming in from the host (for example Vecta Vortex before it in AUM)
+        // Vektur Sonic FX: pull the audio coming in from the host (for example Vektur Vortex before it in AUM)
         const float *busL = nullptr, *busR = nullptr;
         if (kernel->isEffect && pullInputBlock && frameCount <= 4096) {
             struct { AudioBufferList list; AudioBuffer second; } in;
@@ -440,24 +462,64 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
     NSData *buffer = [m[@"buf"] isKindOfClass:NSString.class] ? [[NSData alloc] initWithBase64EncodedString:m[@"buf"] options:0] : nil;
     AUParameter *touched = nil; float touchedValue = 0;
 
+    // A slider or knob: straight to the lock-free queue, no lock at all.
+    if ([t isEqualToString:@"p"]) {
+        const int a = (int)numberFrom(m[@"a"], -1); const float v = (float)numberFrom(m[@"v"], 0);
+        if (a < 0 || a >= vs::NP) return nil;
+        ((float *)_allParams.mutableBytes)[a] = v;
+        if (!_kernel.params.push({ a, v, (uint8_t)(truthy(m[@"i"]) ? 1 : 0), 0 })) {
+            os_unfair_lock_lock(&_kernel.lock);
+            if (_kernel.engine) { _kernel.drainParams(); _kernel.engine->setParam(a, v, truthy(m[@"i"])); }
+            os_unfair_lock_unlock(&_kernel.lock);
+        }
+        touched = [_tree parameterWithAddress:a];
+        if (touched) { _applyingFromInterface = YES; [touched setValue:v originator:nil]; _applyingFromInterface = NO; }
+        return nil;
+    }
+
+    // Slow work before the lock: compile scripts, allocate audio-track memory. Replaced scripts and freed track
+    // memory end up in `trash` / the swapped vectors and are released when this method returns, after the unlock.
+    vs::Engine::Trash trash; trash.reserve(32);
+    vs::Engine::Compiled compiled; vs::Engine::CompiledStack compiledStack; vs::Engine::CompiledCam compiledCam; std::vector<vs::Pin> compiledPins;
+    if ([t isEqualToString:@"script"] && layerOK) compiled = vs::Engine::compile(stringFrom(m[@"src"]));
+    else if ([t isEqualToString:@"cam"]) compiledCam = vs::Engine::compileCam(stringFrom(m[@"src"]));
+    else if ([t isEqualToString:@"stack"] && layerOK) {
+        std::vector<vs::StackItem> items;
+        if ([m[@"items"] isKindOfClass:NSArray.class]) for (id it in (NSArray *)m[@"items"]) {
+            if (![it isKindOfClass:NSDictionary.class]) continue;
+            vs::StackItem s; s.src = stringFrom(it[@"src"]); s.vals = valuesFrom(it[@"vals"]); items.push_back(s);
+        }
+        compiledStack = vs::Engine::compileStack(items);
+    } else if ([t isEqualToString:@"pins"] && layerOK) {
+        std::vector<vs::PinSource> list;
+        if ([m[@"pins"] isKindOfClass:NSArray.class]) for (id q in (NSArray *)m[@"pins"]) {
+            if (![q isKindOfClass:NSDictionary.class]) continue;
+            vs::PinSource ps; ps.t = numberFrom(q[@"t"], -1); ps.src = stringFrom(q[@"src"]); ps.vals = valuesFrom(q[@"vals"]); list.push_back(std::move(ps));
+        }
+        compiledPins = vs::Engine::compilePins(list);
+    }
+    std::vector<float> trackSwapL, trackSwapR; double trackRate = 48000;
+    if ([t isEqualToString:@"trackBegin"]) {
+        // an audio track of up to 8 minutes; the samples follow in trackPart messages
+        trackRate = numberFrom(m[@"sr"], 48000);
+        const long long n = std::max(0LL, std::min((long long)numberFrom(m[@"n"], 0), (long long)(trackRate * 60 * 8)));
+        trackSwapL.assign((size_t)n, 0.f); trackSwapR.assign((size_t)n, 0.f);
+    }
+
     os_unfair_lock_lock(&_kernel.lock);
     vs::Engine *e = _kernel.engine.get();
     if (e) {
-        if ([t isEqualToString:@"p"]) {
-            const int a = (int)numberFrom(m[@"a"], -1); const float v = (float)numberFrom(m[@"v"], 0);
-            if (a >= 0 && a < vs::NP) { e->setParam(a, v, truthy(m[@"i"])); ((float *)_allParams.mutableBytes)[a] = v; touched = [_tree parameterWithAddress:a]; touchedValue = v; }
-        } else if ([t isEqualToString:@"all"]) {
+        if ([t isEqualToString:@"all"]) {
+            _kernel.drainParams();                       // older slider moves must not land on top of the new values
             if (buffer.length >= vs::NP * sizeof(float)) { e->setAll((const float *)buffer.bytes, vs::NP); memcpy(_allParams.mutableBytes, buffer.bytes, vs::NP * sizeof(float)); }
         } else if ([t isEqualToString:@"tab"] && layerOK) {
             const int n = (int)numberFrom(m[@"n"], 0);
             if (n >= 0 && n <= vs::MAXN && buffer.length >= (NSUInteger)n * 4 * sizeof(float)) e->setTable(l, (const float *)buffer.bytes, n);
             if (remember) { [self remember:m key:[NSString stringWithFormat:@"tab%d", l]]; [_cache removeObjectForKey:[NSString stringWithFormat:@"in%d", l]]; }
         } else if ([t isEqualToString:@"trackBegin"]) {
-            // an audio track of up to 8 minutes; the samples follow in trackPart messages
-            const double rate = numberFrom(m[@"sr"], 48000);
-            const long long n = std::max(0LL, std::min((long long)numberFrom(m[@"n"], 0), (long long)(rate * 60 * 8)));
-            _kernel.trackL.assign((size_t)n, 0.f); _kernel.trackR.assign((size_t)n, 0.f); _kernel.trackSr = rate;
-            e->setTrack(n ? _kernel.trackL.data() : nullptr, n ? _kernel.trackR.data() : nullptr, n, rate);
+            _kernel.trackL.swap(trackSwapL); _kernel.trackR.swap(trackSwapR); _kernel.trackSr = trackRate;   // old track freed after the unlock
+            const long long n = (long long)_kernel.trackL.size();
+            e->setTrack(n ? _kernel.trackL.data() : nullptr, n ? _kernel.trackR.data() : nullptr, n, trackRate);
         } else if ([t isEqualToString:@"trackPart"]) {
             // buf: k frames of left, then k frames of right
             const long long off = (long long)numberFrom(m[@"off"], 0), k = (long long)(buffer.length / sizeof(float) / 2), have = (long long)_kernel.trackL.size();
@@ -465,7 +527,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
             for (long long q = 0; q < k && off + q < have && off >= 0; q++) { _kernel.trackL[(size_t)(off + q)] = f[q]; _kernel.trackR[(size_t)(off + q)] = f[k + q]; }
         } else if ([t isEqualToString:@"trackClear"]) {
             e->setTrack(nullptr, nullptr, 0, 48000);
-            std::vector<float>().swap(_kernel.trackL); std::vector<float>().swap(_kernel.trackR);
+            _kernel.trackL.swap(trackSwapL); _kernel.trackR.swap(trackSwapR);                                  // freed after the unlock
         } else if ([t isEqualToString:@"grid"] && layerOK) {
             // Grid position squares for one effect slot
             const int s = (int)numberFrom(m[@"s"], -1); std::vector<int> sq;
@@ -479,7 +541,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
             if (remember) [self remember:m key:[NSString stringWithFormat:@"xs%d_%d", l, k]];
         } else if ([t isEqualToString:@"cam"]) {
             // the camera script (Global > Camera); parameters 10 to 20 switch it on and steer it
-            const std::string err = e->setCam(stringFrom(m[@"src"]));
+            const std::string err = e->installCam(std::move(compiledCam), trash);
             reply = err.empty() ? @{ @"t": @"cam", @"ok": @YES } : @{ @"t": @"cam", @"ok": @NO, @"err": @(err.c_str()) };
             if (remember) [self remember:m key:@"cam"];
         } else if ([t isEqualToString:@"input"] && layerOK) {
@@ -493,7 +555,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
             if (remember) [self remember:m key:[NSString stringWithFormat:@"scr%d", l]];
         } else if ([t isEqualToString:@"script"] && layerOK) {
             const BOOL pin = truthy(m[@"pin"]);
-            vs::ScriptResult r = e->setScript(l, stringFrom(m[@"src"]), pin, valuesFrom(m[@"vals"]));
+            vs::ScriptResult r = e->installScript(l, std::move(compiled), pin, valuesFrom(m[@"vals"]), trash);
             if (r.ok) {
                 NSMutableArray *sliders = [NSMutableArray array];
                 for (const vs::Slider &s : r.sliders) [sliders addObject:@{ @"name": @(s.name.c_str()), @"min": @(s.min), @"max": @(s.max), @"def": @(s.def), @"kind": @(s.kind) }];
@@ -503,12 +565,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
         } else if ([t isEqualToString:@"pinvals"] && layerOK) {
             e->setPinVals(l, valuesFrom(m[@"vals"]));
         } else if ([t isEqualToString:@"stack"] && layerOK) {
-            std::vector<vs::StackItem> items;
-            if ([m[@"items"] isKindOfClass:NSArray.class]) for (id it in (NSArray *)m[@"items"]) {
-                if (![it isKindOfClass:NSDictionary.class]) continue;
-                vs::StackItem s; s.src = stringFrom(it[@"src"]); s.vals = valuesFrom(it[@"vals"]); items.push_back(s);
-            }
-            std::vector<vs::StackError> errs = e->setStack(l, items, [m[@"mode"] isEqual:@"seq"], numberFrom(m[@"beats"], 4));
+            std::vector<vs::StackError> errs = e->installStack(l, std::move(compiledStack), [m[@"mode"] isEqual:@"seq"], numberFrom(m[@"beats"], 4), trash);
             NSMutableArray *list = [NSMutableArray array];
             for (const vs::StackError &x : errs) [list addObject:@{ @"i": @(x.i), @"err": @(x.err.c_str()) }];
             reply = @{ @"t": @"stack", @"l": @(l), @"errs": list };
@@ -527,12 +584,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
             e->setSong(std::move(sg));
             if (remember) [self remember:m key:@"song"];
         } else if ([t isEqualToString:@"pins"] && layerOK) {
-            std::vector<vs::PinSource> list;
-            if ([m[@"pins"] isKindOfClass:NSArray.class]) for (id q in (NSArray *)m[@"pins"]) {
-                if (![q isKindOfClass:NSDictionary.class]) continue;
-                vs::PinSource ps; ps.t = numberFrom(q[@"t"], -1); ps.src = stringFrom(q[@"src"]); ps.vals = valuesFrom(q[@"vals"]); list.push_back(std::move(ps));
-            }
-            e->setPins(l, list);
+            e->installPins(l, std::move(compiledPins), trash);
             if (remember) [self remember:m key:[NSString stringWithFormat:@"pins%d", l]];
         } else if ([t isEqualToString:@"play"]) {
             e->play(truthy(m[@"on"]), numberFrom(m[@"pos"], 0));
@@ -562,10 +614,8 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
         }
     }
     os_unfair_lock_unlock(&_kernel.lock);
-
-    // Tell the host about a change made in the interface (for automation recording), outside the lock.
-    if (touched) { _applyingFromInterface = YES; [touched setValue:touchedValue originator:nil]; _applyingFromInterface = NO; }
-    return reply;
+    (void)touched; (void)touchedValue;
+    return reply;                                        // trash and swapped track memory are released here, after the unlock
 }
 
 #pragma mark - Audio thread to interface
@@ -599,14 +649,13 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
     if (w - _kernel.paramR > 256) _kernel.paramR = w - 256;
     NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
     for (; _kernel.paramR != w; _kernel.paramR++) [seen addObject:@(_kernel.paramQueue[_kernel.paramR & 255].load(std::memory_order_acquire))];
-    for (NSNumber *a in seen) {
-        if (a.unsignedIntValue >= vs::NP) continue;
-        float v = 0;
-        os_unfair_lock_lock(&_kernel.lock);
-        if (_kernel.engine) v = _kernel.engine->T[a.unsignedIntValue];
-        ((float *)_allParams.mutableBytes)[a.unsignedIntValue] = v;
+    if (seen.count) {
+        std::vector<std::pair<uint32_t, float>> vals; vals.reserve(seen.count);
+        for (NSNumber *a in seen) if (a.unsignedIntValue < vs::NP) vals.push_back({ a.unsignedIntValue, 0.f });
+        os_unfair_lock_lock(&_kernel.lock);              // one short lock for all of them
+        if (_kernel.engine) for (auto &p : vals) p.second = _kernel.engine->T[p.first];
         os_unfair_lock_unlock(&_kernel.lock);
-        [out addObject:@{ @"t": @"param", @"a": a, @"v": @(v) }];
+        for (auto &p : vals) { ((float *)_allParams.mutableBytes)[p.first] = p.second; [out addObject:@{ @"t": @"param", @"a": @(p.first), @"v": @(p.second) }]; }
     }
     for (int l = 0; l < 4; l++) if (_kernel.errFlag[l].exchange(false)) {
         NSString *text = [NSString stringWithUTF8String:_kernel.errText[l]] ?: @"script error";

@@ -86,14 +86,45 @@ public:
         if (!n) y.an[k] = 0; else { if (y.at[k].size() < (size_t)MAXN * 4) y.at[k].assign((size_t)MAXN * 4, 0.f); std::copy(buf, buf + n * 4, y.at[k].begin()); y.an[k] = n; }
         y.rg = 0;
     }
-    // the camera script; an empty source removes it. Returns an error message, or "" when it compiled.
-    std::string setCam(const std::string& src) {
-        for (int i = 0; i < NL; i++) cam[i].reset();
-        if (src.empty()) return "";
-        try { for (int i = 0; i < NL; i++) { cam[i].reset(new Script(src)); cam[i]->env.lv = lv; cam[i]->camp = true; } }
-        catch (const std::exception& e) { for (int i = 0; i < NL; i++) cam[i].reset(); return e.what(); }
-        return "";
+    // ---- compiling apart from installing ----
+    // A host compiles scripts (slow) without holding the lock the audio thread uses, then installs them (fast) under it.
+    // Scripts an install replaces are moved into a Trash, which the caller frees after releasing its lock.
+    using Trash = std::vector<std::unique_ptr<Script>>;
+    struct Compiled { std::unique_ptr<Script> c; std::string err; };
+    static Compiled compile(const std::string& src) { Compiled k; try { k.c.reset(new Script(src)); } catch (const std::exception& e) { k.err = e.what(); } return k; }
+    struct CompiledCam { std::unique_ptr<Script> c[NL]; std::string err; };
+    static CompiledCam compileCam(const std::string& src) {
+        CompiledCam k; if (src.empty()) return k;
+        try { for (int i = 0; i < NL; i++) { k.c[i].reset(new Script(src)); k.c[i]->camp = true; } }
+        catch (const std::exception& e) { for (int i = 0; i < NL; i++) k.c[i].reset(); k.err = e.what(); }
+        return k;
     }
+    struct CompiledStack { std::vector<std::unique_ptr<Script>> xs; std::vector<StackError> errs; int n = 0; };
+    static CompiledStack compileStack(const std::vector<StackItem>& items) {
+        CompiledStack k;
+        for (size_t i = 0; i < items.size() && i < 8; i++) {
+            try { std::unique_ptr<Script> c(new Script(items[i].src)); c->own = items[i].vals; k.xs.push_back(std::move(c)); k.n++; }
+            catch (const std::exception& e) { k.xs.emplace_back(); k.errs.push_back({ (int)i, e.what() }); }
+        }
+        return k;
+    }
+    static std::vector<Pin> compilePins(const std::vector<PinSource>& list) {
+        std::vector<Pin> out;
+        for (size_t i = 0; i < list.size() && i < 64; i++) {
+            const PinSource& q = list[i]; if (!(q.t >= 0)) continue;
+            Pin p; p.t = q.t;
+            if (!q.src.empty()) { try { p.c.reset(new Script(q.src)); p.vals = q.vals; } catch (const std::exception&) { continue; } }
+            out.push_back(std::move(p));
+        }
+        return out;
+    }
+
+    // the camera script; an empty source removes it. Returns an error message, or "" when it compiled.
+    std::string installCam(CompiledCam&& k, Trash& trash) {
+        for (int i = 0; i < NL; i++) { trash.push_back(std::move(cam[i])); cam[i] = std::move(k.c[i]); if (cam[i]) cam[i]->env.lv = lv; }
+        return k.err;
+    }
+    std::string setCam(const std::string& src) { Trash t; return installCam(compileCam(src), t); }
     bool camOn(int l) const { return cam[l] && !L[l].input && P[10] >= 0.5f && P[11 + l] >= 0.5f; }
     // fill the inside of a mask outline: even-odd rule, one row of the 128 x 128 map at a time
     void maskBuild(Layer& y) {
@@ -125,32 +156,31 @@ public:
     }
     void setInput(int l) { Layer& y = L[l]; y.cs = nullptr; y.own.reset(); y.preview.reset(); y.input = true; y.dots = 0; y.fadeT = 1; }
     void noScript(int l) { Layer& y = L[l]; const bool pinned = playing && y.pcur >= 0; if (!pinned) { y.pin = false; if (y.cs) { y.cs = nullptr; y.rg = 0; if (!y.xn) restore(y); } y.preview.reset(); } y.own.reset(); }
-    ScriptResult setScript(int l, const std::string& src, bool pin, const std::vector<std::pair<std::string, double>>& vals) {
+    ScriptResult installScript(int l, Compiled&& k, bool pin, const std::vector<std::pair<std::string, double>>& vals, Trash& trash) {
         ScriptResult r; Layer& y = L[l];
-        try {
-            std::unique_ptr<Script> c(new Script(src)); c->env.lv = lv;
-            r.ok = true; r.gen = c->hasPoint; r.sliders = c->sliders;
-            if (pin) { y.preview = std::move(c); y.cs = y.preview.get(); y.pin = true; y.pv = vals; y.pinVals = nullptr; }
-            else {
-                const bool pinned = playing && y.pcur >= 0;
-                y.own = std::move(c);
-                if (!pinned) { y.cs = y.own.get(); y.pin = false; y.pinVals = nullptr; y.preview.reset(); }
-            }
-            y.errSent = false; y.input = false; y.rg = 0;
-        } catch (const std::exception& e) { r.err = e.what(); }
+        if (!k.c) { r.err = k.err; return r; }
+        std::unique_ptr<Script> c = std::move(k.c); c->env.lv = lv;
+        r.ok = true; r.gen = c->hasPoint; r.sliders = c->sliders;
+        if (pin) { trash.push_back(std::move(y.preview)); y.preview = std::move(c); y.cs = y.preview.get(); y.pin = true; y.pv = vals; y.pinVals = nullptr; }
+        else {
+            const bool pinned = playing && y.pcur >= 0;
+            trash.push_back(std::move(y.own)); y.own = std::move(c);
+            if (!pinned) { y.cs = y.own.get(); y.pin = false; y.pinVals = nullptr; trash.push_back(std::move(y.preview)); }
+        }
+        y.errSent = false; y.input = false; y.rg = 0;
         return r;
     }
+    ScriptResult setScript(int l, const std::string& src, bool pin, const std::vector<std::pair<std::string, double>>& vals) { Trash t; return installScript(l, compile(src), pin, vals, t); }
     void setPinVals(int l, const std::vector<std::pair<std::string, double>>& vals) { L[l].pv = vals; }
-    std::vector<StackError> setStack(int l, const std::vector<StackItem>& items, bool sequence, double beats) {
-        std::vector<StackError> errs; Layer& y = L[l]; std::vector<std::unique_ptr<Script>> xs; int n = 0;
-        for (size_t i = 0; i < items.size() && i < 8; i++) {
-            try { std::unique_ptr<Script> c(new Script(items[i].src)); c->env.lv = lv; c->own = items[i].vals; xs.push_back(std::move(c)); n++; }
-            catch (const std::exception& e) { xs.emplace_back(); errs.push_back({ (int)i, e.what() }); }
-        }
-        y.xs = std::move(xs); y.xn = n; y.xmode = sequence ? 1 : 0; y.xbeats = std::max(0.125, beats ? beats : 4.0); y.rg = 0; y.errSent = false;
-        if (!n && !y.cs) restore(y);
-        return errs;
+    std::vector<StackError> installStack(int l, CompiledStack&& k, bool sequence, double beats, Trash& trash) {
+        Layer& y = L[l];
+        for (auto& c : k.xs) if (c) c->env.lv = lv;
+        for (auto& c : y.xs) trash.push_back(std::move(c));
+        y.xs = std::move(k.xs); y.xn = k.n; y.xmode = sequence ? 1 : 0; y.xbeats = std::max(0.125, beats ? beats : 4.0); y.rg = 0; y.errSent = false;
+        if (!k.n && !y.cs) restore(y);
+        return std::move(k.errs);
     }
+    std::vector<StackError> setStack(int l, const std::vector<StackItem>& items, bool sequence, double beats) { Trash t; return installStack(l, compileStack(items), sequence, beats, t); }
     void stackVals(int l, int i, const std::vector<std::pair<std::string, double>>& vals) { Layer& y = L[l]; if (i >= 0 && i < (int)y.xs.size() && y.xs[i]) y.xs[i]->own = vals; }
     void setBeat(double v) { if (!playing && std::fabs(beat - v) > 0.06) beat = v; }
     void setSong(Song&& sg) {
@@ -161,18 +191,15 @@ public:
         for (auto& nt : sg.notes) nt.resize(nt.size() / 3 * 3);
         song = std::move(sg);
     }
-    void setPins(int l, const std::vector<PinSource>& list) {
-        Layer& y = L[l]; std::vector<Pin> out;
-        for (size_t i = 0; i < list.size() && i < 64; i++) {
-            const PinSource& q = list[i]; if (!(q.t >= 0)) continue;
-            Pin p; p.t = q.t;
-            if (!q.src.empty()) { try { p.c.reset(new Script(q.src)); p.c->env.lv = lv; p.vals = q.vals; } catch (const std::exception&) { continue; } }
-            out.push_back(std::move(p));
-        }
+    void installPins(int l, std::vector<Pin>&& out, Trash& trash) {
+        Layer& y = L[l];
+        for (auto& p : out) if (p.c) p.c->env.lv = lv;
         const bool onPin = y.pcur >= 0 && playing;
         if (onPin) { y.cs = nullptr; y.pinVals = nullptr; }   // the script that was playing is about to be freed; the next block picks the new one
+        for (auto& p : pins[l]) trash.push_back(std::move(p.c));
         pins[l] = std::move(out); y.pforce = true;
     }
+    void setPins(int l, const std::vector<PinSource>& list) { Trash t; installPins(l, compilePins(list), t); }
     void play(bool on, double at) { hostSync = false; playing = on; if (on) pos = at; }
     void hostTransport(bool on, double at) { hostSync = true; playing = on; pos = at; }
     void layerNote(int l, bool on, double n) { Layer& y = L[l]; y.seq = true; if (on) { y.note = n; y.held = 1; y.st = 0; y.pe = P[198 + l * 100]; } else y.held = 0; }

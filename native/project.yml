@@ -39,6 +39,20 @@ targets:
         APPLICATION_EXTENSION_API_ONLY: YES
         GENERATE_INFOPLIST_FILE: YES
         SKIP_INSTALL: YES
+    scheme:
+      testTargets: [VectaSonicKitTests]   # Audio Unit tests on a simulator (native-checks workflow)
+  VectaSonicKitTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: VectaSonicKit
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dreammusictemple.vektursonic.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGNING_ALLOWED: NO
   VectaSonic:
     type: application
     platform: iOS

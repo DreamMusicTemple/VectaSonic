@@ -38,7 +38,7 @@ Up to 128 bars. Keyframe any parameter, sequence notes per layer, loop any secti
 bars. The timeline follows your host's tempo and transport.
 
 DRAW ANOTHER APP'S SOUND
-Vektur Sonic FX takes audio in and draws it: put it after a synth in AUM or another host. With Vecta Vortex it
+Vektur Sonic FX takes audio in and draws it: put it after a synth in AUM or another host. With Vektur Vortex it
 links automatically, side by side or in a host.
 
 LOOK
@@ -63,7 +63,7 @@ By Dream Music Temple.
 **Keywords (100 characters, comma separated):**
 oscilloscope,synth,vector,AUv3,audio unit,XY,lissajous,visual,laser,live code,cymatics,scope,music
 
-_The listing names no other company's product except Vecta Vortex (yours). Blender is not mentioned, because
+_The listing names no other company's product except Vektur Vortex (yours). Blender is not mentioned, because
 its exporter has not been tested in Blender yet._
 
 **Support URL:** https://dreammusictemple.github.io/vektur-sonic.html#support
@@ -87,7 +87,7 @@ To try the instrument: in GarageBand create a new song, choose an Audio Unit ins
 Extensions) and pick Vektur Sonic. To try the effect: in AUM, add any instrument and then Vektur Sonic FX as an effect.
 The microphone is requested only if you set a layer's source to Audio input; it draws the sound live and never records it.
 Background audio is used because the app is an instrument that keeps playing, and to receive audio from our other app,
-Vecta Vortex, on the same device.
+Vektur Vortex, on the same device.
 Scripts are short programs the user types or loads from the built-in library to draw shapes; they run in the app's own
 interpreter and nothing is downloaded.
 No sign-in is needed. Presets are stored on the device only.
