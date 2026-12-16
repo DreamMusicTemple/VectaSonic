@@ -40,6 +40,7 @@ jobs:
             -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/debug.log" 2>&1 \
             || { grep -E "error:" "$RUNNER_TEMP/debug.log" | head -40; exit 1; }
           grep -cE "warning:" "$RUNNER_TEMP/debug.log" | xargs echo "compiler warnings:"
+          grep -E "warning:" "$RUNNER_TEMP/debug.log" | sed 's#.*/native/##' | sort -u | head -20 || true
           tail -1 "$RUNNER_TEMP/debug.log"
 
       - name: Pick a simulator
@@ -67,13 +68,15 @@ jobs:
           grep -E "\[measure\]" "$RUNNER_TEMP/test.log" | sed 's/^/Release -Os: /' >> "$RUNNER_TEMP/measure.txt" || true
           exit ${status:-0}
 
-      - name: Render cost with -O3 (comparison only)
+      - name: Render cost, -Os against -O3 (two runs each)
         working-directory: native
         run: |
-          xcodebuild test -project VectaSonic.xcodeproj -scheme VectaSonicKit -configuration Release \
-            -destination "id=$UDID" -only-testing:VectaSonicKitTests/VSAudioUnitTests/testRenderCost \
-            GCC_OPTIMIZATION_LEVEL=3 > "$RUNNER_TEMP/o3.log" 2>&1 || true
-          grep -E "\[measure\]" "$RUNNER_TEMP/o3.log" | sed 's/^/Release -O3: /' | tee -a "$RUNNER_TEMP/measure.txt" || true
+          for opt in s 3 s 3; do
+            xcodebuild test -project VectaSonic.xcodeproj -scheme VectaSonicKit -configuration Release \
+              -destination "id=$UDID" -only-testing:VectaSonicKitTests/VSAudioUnitTests/testRenderCost \
+              GCC_OPTIMIZATION_LEVEL=$opt > "$RUNNER_TEMP/opt.log" 2>&1 || true
+            grep -E "\[measure\]" "$RUNNER_TEMP/opt.log" | sed "s/^/GCC_OPTIMIZATION_LEVEL=$opt: /" | tee -a "$RUNNER_TEMP/measure.txt" || true
+          done
 
       - name: Summary
         if: always()
@@ -89,7 +92,7 @@ jobs:
           path: |
             ${{ runner.temp }}/debug.log
             ${{ runner.temp }}/test.log
-            ${{ runner.temp }}/o3.log
+            ${{ runner.temp }}/opt.log
             ${{ runner.temp }}/measure.txt
           if-no-files-found: ignore
           retention-days: 7
