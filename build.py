@@ -4,7 +4,7 @@ import pathlib
 root = pathlib.Path(__file__).parent
 src = root / 'src'
 rd = lambda n: (src / n).read_text()
-js = '\n'.join(rd(n) for n in ['engine.js', 'shapes.js', 'scripts.js', 'ui1.js', 'ui2.js']).replace('</script', '<\\/script')
+js = '\n'.join(rd(n) for n in ['engine.js', 'shapes.js', 'scripts.js', 'privacy.js', 'ui1.js', 'ui2.js']).replace('</script', '<\\/script')
 head = '''<title>Vektur Sonic</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=DM+Mono:wght@400;500&family=Orbitron:wght@700&family=Audiowide&family=Michroma&family=Syncopate:wght@700&family=Oxanium:wght@700&display=swap">
 <style>

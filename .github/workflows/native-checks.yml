@@ -3,15 +3,28 @@
 #  2. Debug build of the app and the Audio Unit extension for the simulator
 #  3. Audio Unit tests (native/Tests) on an iOS Simulator, optimised Release build, with timings in the summary
 #  4. The render-cost test again with -O3, to compare against Xcode's default Release optimisation (-Os)
+#  5. The app itself on the simulator, launched with -VSMeasure: it prints the scope's frame rate, draw time, latency,
+#     CPU and memory every 5 seconds (simulator figures: they say nothing final about a real iPhone or iPad)
+# Runs on an iPhone and an iPad simulator. Runner: xcode-27 (Xcode 27) by default, macos-26 (Xcode 26.x) as the fallback.
 name: Native checks
 
 on:
   workflow_dispatch:
+    inputs:
+      runner:
+        description: Runner image
+        type: choice
+        options: [xcode-27, macos-26]
+        default: xcode-27
 
 jobs:
   checks:
-    runs-on: macos-26
-    timeout-minutes: 60
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        device: [iPhone, iPad]
     steps:
       - uses: actions/checkout@v4
 
@@ -52,7 +65,7 @@ jobs:
           ios.sort(key=lambda kv: kv[0], reverse=True)
           for k,v in ios:
               for dev in v:
-                  if dev['name'].startswith('iPad') or dev['name'].startswith('iPhone'):
+                  if dev['name'].startswith('${{ matrix.device }}'):
                       print(dev['udid']); sys.exit()
           ")
           echo "UDID=$UDID" >> "$GITHUB_ENV"
@@ -78,21 +91,37 @@ jobs:
             grep -E "\[measure\]" "$RUNNER_TEMP/opt.log" | sed "s/^/GCC_OPTIMIZATION_LEVEL=$opt: /" | tee -a "$RUNNER_TEMP/measure.txt" || true
           done
 
+      - name: The app on the simulator (scope pipeline measurement)
+        working-directory: native
+        run: |
+          set -o pipefail
+          xcrun simctl boot "$UDID" || true
+          xcodebuild build -project VectaSonic.xcodeproj -scheme VectaSonic -configuration Release -destination "id=$UDID" \
+            -derivedDataPath "$RUNNER_TEMP/dd" CODE_SIGNING_ALLOWED=NO > "$RUNNER_TEMP/app.log" 2>&1 \
+            || { grep -E "error:" "$RUNNER_TEMP/app.log" | head -30; exit 1; }
+          APP=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 2 -name "*.app" -path "*iphonesimulator*" | head -1)
+          xcrun simctl install "$UDID" "$APP"
+          ( xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.dreammusictemple.vektursonic -VSMeasure > "$RUNNER_TEMP/run.log" 2>&1 & )
+          sleep 50
+          xcrun simctl terminate "$UDID" com.dreammusictemple.vektursonic || true
+          grep "\[measure\]" "$RUNNER_TEMP/run.log" | tee -a "$RUNNER_TEMP/measure.txt" || { echo "no measurement lines; app output:"; tail -40 "$RUNNER_TEMP/run.log"; }
+
       - name: Summary
         if: always()
         run: |
-          echo "### Native checks" >> "$GITHUB_STEP_SUMMARY"
+          echo "### Native checks (${{ matrix.device }} simulator, $(xcodebuild -version | head -1))" >> "$GITHUB_STEP_SUMMARY"
           [ -f "$RUNNER_TEMP/measure.txt" ] && sed 's/^/    /' "$RUNNER_TEMP/measure.txt" >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Keep logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: native-checks-${{ github.run_number }}
+          name: native-checks-${{ github.run_number }}-${{ matrix.device }}
           path: |
             ${{ runner.temp }}/debug.log
             ${{ runner.temp }}/test.log
             ${{ runner.temp }}/opt.log
             ${{ runner.temp }}/measure.txt
+            ${{ runner.temp }}/run.log
           if-no-files-found: ignore
           retention-days: 7

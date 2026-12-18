@@ -178,6 +178,7 @@ struct SynthView: UIViewControllerRepresentable {
         let controller = VSViewController()
         controller.isStandalone = true                      // shows Keep screen awake (in a host, the host decides)
         controller.keepAwakeChanged = { on in Standalone.shared.setKeepAwake(on) }
+        controller.openURL = { url in UIApplication.shared.open(url) }   // About: website, privacy policy, support email
         Standalone.shared.start { unit in controller.audioUnit = unit }
         return controller
     }

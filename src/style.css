@@ -221,6 +221,7 @@ button.danger { border-color: #8A4634; color: #FFB59E; }
 .sheet input[type=text], .sheet input[type=number], .srcx input[type=text], #insp input[type=text] { flex: 1; min-width: 0; min-height: 44px; padding: 0 10px; box-sizing: border-box; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; -webkit-user-select: text; user-select: text; }
 .srcx { display: flex; flex-direction: column; gap: 6px; }
 .srcx:empty { display: none; }
+a.ext { color: var(--acc); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; padding: 10px 0; -webkit-tap-highlight-color: transparent; }
 .read { margin: 0 0 6px; max-width: 65ch; font: 400 15px/1.5 'Helvetica Neue', Arial, sans-serif; letter-spacing: 0; white-space: normal; -webkit-user-select: text; user-select: text; }
 .brandline { display: flex; flex-direction: column; margin: 8px 0; }
 .brandline small { font-size: 12px; letter-spacing: .2em; color: var(--dim); }

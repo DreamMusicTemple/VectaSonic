@@ -157,8 +157,67 @@ final class VSAudioUnitTests: XCTestCase {
             return noErr
         }
         for _ in 0..<200 { XCTAssertEqual(render(unit, 256, pull: pull).0, noErr) }
-        _ = unit.takeScopeBase64()
+        var n = 0
+        _ = unit.takeScopeFrames(withMask: 0x3FFF, count: &n)
+        XCTAssertGreaterThan(n, 0)
         XCTAssertTrue(unit.scopeExternal, "Input on Auto switches to drawing the incoming signal")
+    }
+
+    /* ---------- scope pipeline: what the interface receives ---------- */
+
+    private func scopeBlocks(_ unit: VSAudioUnit, mask: UInt32) -> (Int, Int) {
+        var n = 0
+        let b64 = unit.takeScopeFrames(withMask: mask, count: &n)
+        return (n, Data(base64Encoded: b64)?.count ?? -1)
+    }
+
+    /// Reading 60 times a second (the display rate) collects every block the engine made: no part of the signal is lost.
+    func testScopeDeliversEveryBlockAtDisplayRate() throws {
+        let unit = try makeUnit(); shape(unit, layer: 0)
+        var got = 0
+        for frame in 0..<180 {                       // 3 seconds of audio, read in 1/60 s steps
+            for _ in 0..<(800 / 256 + (frame % 8 < 1 ? 1 : 0)) { render(unit, 256) }
+            got += scopeBlocks(unit, mask: 0x3FFF).0
+        }
+        let made = Int(unit.scopeMade)
+        XCTAssertGreaterThan(made, 100)
+        XCTAssertEqual(got, made, "every block reached the interface")
+        XCTAssertEqual(Int(unit.scopeDelivered), made)
+    }
+
+    /// Only the channels the current view draws are sent: 1024 floats (4096 bytes) per channel per block.
+    func testScopeMaskSendsOnlyDrawnChannels() throws {
+        let unit = try makeUnit(); shape(unit, layer: 0)
+        for (mask, chans) in [(UInt32(0x3FFF), 14), (0xFFF, 12), (0x7, 3), (0x3 << 12, 2)] {
+            for _ in 0..<8 { render(unit, 256) }     // 2048 frames: two blocks
+            let (n, bytes) = scopeBlocks(unit, mask: mask)
+            XCTAssertGreaterThan(n, 0)
+            XCTAssertEqual(bytes, n * chans * 1024 * 4, "mask \(String(mask, radix: 16))")
+        }
+    }
+
+    /// When the interface stops reading (hidden, busy), old blocks are not replayed afterwards: at most the newest few are shown.
+    func testScopeDropsStaleBlocks() throws {
+        let unit = try makeUnit(); shape(unit, layer: 0)
+        for _ in 0..<400 { render(unit, 256) }       // about 100 blocks with nobody reading
+        XCTAssertEqual(scopeBlocks(unit, mask: 0x7).0, 0, "blocks from the pause are skipped, not replayed late")
+        for _ in 0..<4 { render(unit, 256) }
+        let n = scopeBlocks(unit, mask: 0x7).0
+        XCTAssertGreaterThan(n, 0, "new blocks flow again at once")
+        XCTAssertLessThanOrEqual(n, 2)
+    }
+
+    /// The age of the newest block when it is collected is measured, so the interface can report audio-to-picture latency.
+    func testScopeReportsBlockAge() throws {
+        let unit = try makeUnit(); shape(unit, layer: 0)
+        var ages: [Double] = []
+        for _ in 0..<60 {
+            for _ in 0..<4 { render(unit, 256) }
+            if scopeBlocks(unit, mask: 0x7).0 > 0 { ages.append(unit.scopeAgeMs) }
+        }
+        XCTAssertFalse(ages.isEmpty)
+        XCTAssertTrue(ages.allSatisfy { $0 >= 0 && $0 < 1000 })
+        print("[measure] scope block age at collection, offline render: median \(String(format: "%.3f", ages.sorted()[ages.count / 2])) ms")
     }
 
     func testRepeatedInstantiation() throws {
