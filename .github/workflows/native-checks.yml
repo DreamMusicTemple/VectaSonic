@@ -101,8 +101,9 @@ jobs:
             || { grep -E "error:" "$RUNNER_TEMP/app.log" | head -30; exit 1; }
           APP=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 2 -name "*.app" -path "*iphonesimulator*" | head -1)
           xcrun simctl install "$UDID" "$APP"
-          ( xcrun simctl launch --console-pty --terminate-running-process "$UDID" com.dreammusictemple.vektursonic -VSMeasure > "$RUNNER_TEMP/run.log" 2>&1 & )
+          xcrun simctl launch --terminate-running-process --stdout="$RUNNER_TEMP/out.log" --stderr="$RUNNER_TEMP/run.log" "$UDID" com.dreammusictemple.vektursonic -VSMeasure
           sleep 50
+          cat "$RUNNER_TEMP/out.log" >> "$RUNNER_TEMP/run.log" 2>/dev/null || true
           xcrun simctl terminate "$UDID" com.dreammusictemple.vektursonic || true
           grep "\[measure\]" "$RUNNER_TEMP/run.log" | tee -a "$RUNNER_TEMP/measure.txt" || { echo "no measurement lines; app output:"; tail -40 "$RUNNER_TEMP/run.log"; }
 

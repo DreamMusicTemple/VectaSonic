@@ -151,7 +151,7 @@ public final class VSViewController: AUViewController, AUAudioUnitFactory, WKScr
         let mb = kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : -1
         let native = String(format: "app cpu %.0f%% (all threads), memory %.0f MB, blocks made %lu delivered %lu, deliveries skipped while page busy %ld, audio buffers skipped %lu",
                             load, mb, unit.scopeMade, unit.scopeDelivered, skippedWhileBusy, unit.renderMisses)
-        web.evaluateJavaScript("JSON.stringify(window.__vsStats||{})") { r, _ in print("[measure] \(native) | page \(r as? String ?? "?")") }
+        web.evaluateJavaScript("JSON.stringify(window.__vsStats||{})") { r, _ in NSLog("[measure] %@ | page %@", native, r as? String ?? "?") }
     }
 
     private func setRate(_ l: CADisplayLink) {
