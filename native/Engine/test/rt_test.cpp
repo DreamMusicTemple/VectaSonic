@@ -6,6 +6,8 @@
 //    and replaced scripts land in the Trash (freed by the caller after its lock) instead of being freed in place.
 #include "../VSEngine.hpp"
 #include "../VSParamQueue.hpp"
+#include "../VSScopeRing.hpp"
+#include <chrono>
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -59,6 +61,48 @@ static double render(Engine& e, int blocks) {
     return sum;
 }
 
+// 3. ScopeRing: blocks from an audio-rate producer reach a consumer that reads at uneven speeds; every delivered block
+//    is whole (no tearing) and in order, and blocks left unread while the consumer paused are skipped, not replayed.
+static void scopeRingTest() {
+    static ScopeRing<8, 14 * 1024> ring;
+    const int total = 6000;
+    std::atomic<bool> stop { false };
+    std::thread producer([&] {
+        static float block[14 * 1024];
+        for (int i = 1; i <= total; i++) {
+            for (float& f : block) f = (float)i;                       // every value of block i is i
+            ring.push(block, i * 0.25, true);
+            if (i % 50 == 0) std::this_thread::sleep_for(std::chrono::microseconds(200));
+        }
+        stop.store(true);
+    });
+    long delivered = 0, torn = 0, backwards = 0; uint64_t last = 0; int round = 0;
+    while (!stop.load() || ring.w.load() != ring.r.load()) {
+        ring.pop([&](const decltype(ring)::Block& b) {
+            const float v = b.data[0];
+            for (uint32_t k = 0; k < 14 * 1024; k += 97) if (b.data[k] != v) { torn++; break; }
+            if (b.data[14 * 1024 - 1] != v || (uint64_t)v != b.serial) torn++;
+            if (b.serial <= last) backwards++;
+            last = b.serial; delivered++;
+        }, 1000000);
+        if (++round % 7 == 0) std::this_thread::sleep_for(std::chrono::microseconds(900));   // an uneven reader
+    }
+    producer.join();
+    CHECK(torn == 0, "scope ring: no torn blocks");
+    CHECK(backwards == 0, "scope ring: blocks arrive in order");
+    CHECK(delivered + (long)ring.dropped.load() == total, "scope ring: every block is either delivered or counted as dropped");
+    printf("scope ring: %d blocks, %ld delivered whole and in order, %u dropped while the reader lagged, 0 torn\n", total, delivered, ring.dropped.load());
+
+    // a paused reader: 20 blocks made while nobody reads; on resume nothing stale is shown, the next new block is
+    static ScopeRing<8, 16> small; float blk[16] = {};
+    for (int i = 0; i < 20; i++) small.push(blk, 0, false);
+    uint32_t stale = small.pop([](const decltype(small)::Block&) {});
+    small.push(blk, 0, false);
+    uint32_t fresh = small.pop([](const decltype(small)::Block&) {});
+    CHECK(stale == 0 && fresh == 1, "scope ring: blocks from a paused reader are skipped, the next block is shown");
+    printf("scope ring: after a pause %u stale blocks shown, then %u new block\n", stale, fresh);
+}
+
 static void installTest() {
     const char* src = "vec2 point(float t) { return vec2(cos(t * 6.2832) * 0.7, sin(t * 12.5664) * 0.7); }";
     std::vector<float> circle(64 * 4);
@@ -103,6 +147,7 @@ static void installTest() {
 
 int main() {
     queueTest();
+    scopeRingTest();
     installTest();
     if (failures) { fprintf(stderr, "%d failure(s)\n", failures); return 1; }
     printf("rt_test: all passed\n");

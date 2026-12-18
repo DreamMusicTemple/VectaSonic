@@ -34,10 +34,18 @@ NS_ASSUME_NONNULL_BEGIN
 /// Buffers arrive as base64 strings. Returns a reply for the interface, or nil. Main thread only.
 - (nullable NSDictionary *)handleMessage:(NSDictionary *)message;
 
-/// The newest scope buffer (14 x 1024 floats) as base64, or nil if nothing new since the last call. Main thread only.
-- (nullable NSString *)takeScopeBase64;
+/// Every scope block (1024 points per channel) finished since the last call and no more than 85 ms old, oldest first,
+/// as base64 floats: for each block, the channels set in `mask` (bit i = channel i of 14: x, y, beam for layers 1 to 4,
+/// then the master x, y), each 1024 floats. `count` receives the number of blocks. nil when there is nothing new.
+/// Main thread only.
+- (nullable NSString *)takeScopeFramesWithMask:(uint32_t)mask count:(NSInteger *)count;
+/// How old the newest block was when it was taken, in milliseconds (audio-to-interface delivery latency).
+@property (nonatomic, readonly) double scopeAgeMs;
+/// Blocks handed to the interface so far, and blocks the audio thread has finished (diagnostics and tests).
+@property (nonatomic, readonly) NSUInteger scopeDelivered;
+@property (nonatomic, readonly) NSUInteger scopeMade;
 
-/// Timeline position (in beats) and play state that go with the buffer last returned by takeScopeBase64.
+/// Timeline position (in beats) and play state that go with the newest block last returned.
 @property (nonatomic, readonly) double scopeBeat;
 @property (nonatomic, readonly) BOOL scopePlaying;
 

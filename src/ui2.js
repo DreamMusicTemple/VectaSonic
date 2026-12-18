@@ -497,7 +497,7 @@
       sec('Power'), h('div', { class: 'trio wrap' },
         btn('Battery saver', function () { S.ui.saver = !S.ui.saver; Scope.dirty = true; save(); sendPower(); buildInsp(); }, 'grow', !!S.ui.saver),
         window.VS_STANDALONE ? btn('Keep screen awake', function () { S.ui.awake = !S.ui.awake; save(); sendPower(); buildInsp(); }, 'grow', !!S.ui.awake) : null),
-      note('Battery saver draws the scope less often and at lower resolution. The sound is not changed. ' + (window.VS_STANDALONE ? 'Keep screen awake stops the screen from dimming and locking while Vektur Sonic is in front; it switches off by itself when you leave the app.' : 'Inside a host app, the host decides when the screen sleeps.')),
+      note('The scope adjusts its own resolution and frame rate to what the device can keep up with, including in Low Power Mode or when the device is hot' + (Stats.level ? ' (now reduced)' : '') + '. Every point of the waveform is always drawn. Battery saver draws the scope less often and at lower resolution all the time. The sound is not changed. ' + (window.VS_STANDALONE ? 'Keep screen awake stops the screen from dimming and locking while Vektur Sonic is in front; it switches off by itself when you leave the app.' : 'Inside a host app, the host decides when the screen sleeps.')),
       h('div', { class: 'trio wrap' }, btn('About', function () { openInfo(true); }, 'grow'))
     );
   }
@@ -1189,17 +1189,47 @@
       'That is 7 global destinations and 97 on each layer, 395 in all.']],
     ['Keys', ['Keys opens an on-screen keyboard. With a hardware keyboard connected, the keys A W S E D F T G Y H U J K play one octave. Layers with Keytrack follow the note.']]
   ];
-  function openInfo(about) {
-    var m = $('#modal');
+  /* About, the user guide and the privacy policy share one sheet. `mode`: true = About, false = User guide, 'policy'.
+     Contact details, links and privacy wording are the ones every Vektur app uses (see src/privacy.js). */
+  var DMT = { email: 'dmtcymatics@humanoid.net', site: 'dreammusictemple.github.io', siteURL: 'https://dreammusictemple.github.io/',
+    privacy: 'dreammusictemple.github.io/privacy', privacyURL: 'https://dreammusictemple.github.io/privacy',
+    mailURL: 'mailto:dmtcymatics@humanoid.net?subject=Vektur%20Sonic' };
+  var SONIC_PRIVACY = 'Vektur Sonic works entirely on your device. It has no accounts, no analytics, no advertising and no tracking, and it does not connect to the internet. The microphone is used only when you set a layer to Audio input: the sound is drawn on the scope live, on your device, and is never recorded or sent. Presets, banks and the MIDI map stay on the device (shared between the app and the Vektur Sonic plug-in) unless you export or share them.';
+  /* a link: in the app it opens outside Vektur Sonic; inside a host (where a plug-in cannot open links) it is plain text */
+  function extLink(text, url) {
+    if (NATIVE && !window.VS_CAN_OPEN) return h('b', { class: 'mono', text: text });
+    var a = h('a', { href: url, target: '_blank', rel: 'noopener', text: text, class: 'ext' });
+    a.addEventListener('click', function (e) { if (NATIVE) { e.preventDefault(); if (hostBridge) hostBridge.postMessage({ t: 'open', url: url }); } });
+    return a;
+  }
+  function row(label, text, url) { return h('p', { class: 'read' }, h('span', { class: 'dim', text: label + ' ' }), extLink(text, url)); }
+  function openInfo(mode) {
+    var m = $('#modal'), about = mode === true, policy = mode === 'policy';
+    var title = policy ? 'PRIVACY POLICY' : about ? 'ABOUT' : 'USER GUIDE';
+    var body;
+    if (policy) body = [
+      h('p', { class: 'read dim', text: 'Effective ' + PRIVACY_POLICY.effective }),
+      row('Live copy:', DMT.privacy, DMT.privacyURL)
+    ].concat(PRIVACY_POLICY.sections.map(function (sc) { return h('section', null, sec(sc[0]), sc[1].map(function (t) { return h('p', { class: 'read', text: t }); })); }));
+    else if (about) body = [
+      h('p', { class: 'brandline' }, h('small', { text: 'DREAM MUSIC TEMPLE' }), h('b', { text: 'VEKTUR SONIC' })),
+      h('p', { class: 'read dim', text: 'Oscilloscope music synthesiser \u00b7 Version ' + (window.VS_VERSION || '1.0') + (NATIVE && !window.VS_STANDALONE ? ' \u00b7 AUv3 plug-in' : '') }),
+      h('p', { class: 'read', text: 'Vektur Sonic turns shapes, 3D objects, text, code and incoming audio into stereo sound that draws itself on an X/Y scope.' }),
+      h('p', { class: 'read' }, 'Vektur Sonic is created by ', h('b', { text: 'DMT CYMATICS \u2014 Dream Music Temple' }), '.'),
+      row('Bug reports or questions:', DMT.email, DMT.mailURL),
+      row('Website:', DMT.site, DMT.siteURL),
+      row('Privacy policy:', DMT.privacy, DMT.privacyURL),
+      NATIVE && !window.VS_CAN_OPEN ? h('p', { class: 'read dim', text: 'Inside a host app these are shown as text; open the Vektur Sonic app to follow them.' }) : null,
+      h('p', { class: 'read dim', text: SONIC_PRIVACY }),
+      h('div', { class: 'trio wrap' }, btn('Read the full privacy policy', function () { openInfo('policy'); }, 'grow')),
+      h('p', { class: 'read dim', text: 'Factory bank: ' + BANK_NAME + ' (' + BANK.length + ' presets). ' + Object.keys(Shapes.lib).length + ' built-in objects.' }),
+      h('p', { class: 'read dim', text: '\u00a9 2026 DMT CYMATICS / Dream Music Temple. All rights reserved.' })
+    ];
+    else body = GUIDE.map(function (g) { return h('section', null, sec(g[0]), g[1].map(function (t) { return h('p', { class: 'read', text: typeof t === 'function' ? t() : t }); })); });
     rc(m, h('div', { class: 'sheet' },
-      h('div', { class: 'ph' }, h('b', { class: 'big', text: about ? 'ABOUT' : 'USER GUIDE' }), h('span', { class: 'grow' }), btn(about ? 'User guide' : 'About', function () { openInfo(!about); }), btn('Close', function () { m.hidden = true; })),
-      about ? [
-        h('p', { class: 'brandline' }, h('small', { text: 'DREAM MUSIC TEMPLE' }), h('b', { text: 'VEKTUR SONIC' })),
-        h('p', { class: 'read', text: 'Vektur Sonic is an oscilloscope music synthesiser by Dream Music Temple. It turns shapes, 3D objects, text, code and incoming audio into stereo sound that draws itself on an X/Y scope.' }),
-        h('p', { class: 'read', text: 'Developer: Dream Music Temple (DMT).' }),
-        h('p', { class: 'read', text: 'Dream Music Temple, under its creative brand DMT CYMATICS, makes music apps, synthesizers and sound-design tools.' }), h('p', { class: 'read', text: 'Website: DreamMusicTemple.com' }), h('p', { class: 'read', text: 'Bug reports or questions: dmtcymatics@humanoid.net' }), h('p', { class: 'read', text: 'Privacy policy: dreammusictemple.github.io/privacy.html' }), h('p', { class: 'read dim', text: '\u00a9 2026 DMT Cymatics / Dream Music Temple. All rights reserved.' }),
-        h('p', { class: 'read dim', text: 'Version 0.13. Factory bank: ' + BANK_NAME + ' (' + BANK.length + ' presets). ' + Object.keys(Shapes.lib).length + ' built-in objects.' })
-      ] : GUIDE.map(function (g) { return h('section', null, sec(g[0]), g[1].map(function (t) { return h('p', { class: 'read', text: typeof t === 'function' ? t() : t }); })); })));
+      h('div', { class: 'ph' }, h('b', { class: 'big', text: title }), h('span', { class: 'grow' }),
+        btn(policy ? 'About' : about ? 'User guide' : 'About', function () { openInfo(policy ? true : !about); }), btn('Close', function () { m.hidden = true; })),
+      body));
     m.hidden = false;
   }
 

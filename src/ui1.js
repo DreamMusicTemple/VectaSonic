@@ -425,7 +425,7 @@
   var hooks = { track: function () {}, chain: function () {}, script: function () {}, beat: function () {}, midi: function () {}, input: function () {}, wipe: function () {} };
   function onEngine(m) {
     if (m.t === 'viz') {
-      if (Scope.q.length < 8) Scope.q.push(m.buf);
+      if (m.buf && Scope.q.length < 8) { Scope.q.push(m.buf); Scope.qt.push(performance.now()); }
       if (typeof m.beat === 'number') TL.ebeat = m.beat;
       if (typeof m.ext === 'boolean') link.ext = m.ext;
       /* inside a host the transport belongs to the host, so follow what the engine reports */
@@ -448,7 +448,61 @@
   }
 
   /* ---------- scope renderer ---------- */
-  var Scope = { q: [], cv: null, c: null, W: 0, H: 0, dpr: 1, dirty: true, seg: [], cnt: new Int32Array(56), last: [] };
+  var Scope = { q: [], qt: [], cv: null, c: null, W: 0, H: 0, dpr: 1, dirty: true, seg: [], cnt: new Int32Array(56), last: [], mask: 0x3FFF,   /* the app starts by sending every channel */
+    pool: [], poolAt: 0 };
+  for (var pi = 0; pi < 10; pi++) Scope.pool.push(new Float32Array(VB * 14));   /* reused for every block: no garbage per frame */
+
+  /* ---------- scope performance: automatic quality ----------
+     The scope measures what each frame costs and how evenly frames arrive. When the device cannot keep up (or iOS reports
+     Low Power Mode or heat) it draws at a lower resolution, then at 30 frames a second; when there is room again it goes
+     back up. Every point of every block is still drawn: the waveform is never thinned. Audio runs in its own thread
+     (in the app process) and is never slowed by drawing. Battery saver fixes the lowest step. */
+  var PERF_STEPS = [{ dpr: 2, fps: 60 }, { dpr: 1.5, fps: 60 }, { dpr: 1, fps: 60 }, { dpr: 1, fps: 30 }];
+  var Perf = { level: 0, sysMin: 0, ema: 0, over: 0, calm: 0, jank: [], lastAt: 0 };
+  var Stats = window.__vsStats = { blocks: 0, frames: 0, drawMs: 0, drawWorst: 0, jank: 0, ageMs: 0, ipcMs: 0, latencyMs: 0, latencyWorst: 0, level: 0, skippedMask: 0 };
+  function perfStep() { return Math.max(Perf.level, Perf.sysMin, S.ui && S.ui.saver ? 3 : 0); }
+  function perfSys(lowPower, thermal) {
+    var m = lowPower ? 2 : 0; if (thermal >= 3) m = 3; else if (thermal >= 2) m = Math.max(m, 2);
+    if (m !== Perf.sysMin) { Perf.sysMin = m; Scope.dirty = true; }
+  }
+  function perfFrame(costMs, gapMs, step) {
+    var target = 1000 / PERF_STEPS[step].fps, budget = target * 0.45;
+    Perf.ema = Perf.ema ? Perf.ema * 0.9 + costMs * 0.1 : costMs;
+    Perf.jank.push(gapMs > target * 1.6 ? 1 : 0); if (Perf.jank.length > 60) Perf.jank.shift();
+    var jank = 0; for (var i = 0; i < Perf.jank.length; i++) jank += Perf.jank[i];
+    Stats.frames++; Stats.drawMs = Perf.ema; Stats.jank = jank; if (costMs > Stats.drawWorst) Stats.drawWorst = costMs;
+    if (Perf.ema > budget || jank >= 20) { Perf.calm = 0; if (++Perf.over > 45 && Perf.level < 3) { Perf.level++; Perf.over = 0; Perf.jank = []; Scope.dirty = true; } }
+    else { Perf.over = 0; if (Perf.ema < budget * 0.3 && jank === 0) { if (++Perf.calm > 300 && Perf.level > 0) { Perf.level--; Perf.calm = 0; Scope.dirty = true; } } else Perf.calm = 0; }
+    Stats.level = perfStep();
+  }
+  /* the channels the current view draws: quad 12, stack 3 per shown layer, solo 3, master 2 (the app sends only these) */
+  function scopeMask() {
+    var m = 0, l;
+    if (S.view === 'quad') m = 0xFFF;
+    else if (S.view === 'stack') { for (l = 0; l < NL; l++) if (gp(LB(l)) > 0.001 && gp(LB(l) + 97) >= 0.5) m |= 7 << (l * 3); }
+    else if (S.view === 'solo') m = 7 << (S.sel * 3);
+    else m = 3 << 12;
+    return m || (3 << 12);
+  }
+  function b64bytes(s) {
+    if (Uint8Array.fromBase64) return Uint8Array.fromBase64(s);
+    var b = atob(s), u = new Uint8Array(b.length), i; for (i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u;
+  }
+  /* blocks from the app: n blocks, each the channels in `mask`, 1024 floats per channel */
+  function vizN(s, n, mask, beat, playing, ext, ageMs, sentAt) {
+    if ((mask & Scope.mask) !== Scope.mask) { Stats.skippedMask += n; return; }   /* sent for a view that just changed */
+    var u = b64bytes(s), f = new Float32Array(u.buffer, u.byteOffset, u.byteLength >> 2), off = 0, now = performance.now();
+    if (typeof ageMs === 'number') Stats.ageMs = ageMs;
+    if (typeof sentAt === 'number') Stats.ipcMs = Math.max(0, Date.now() - sentAt);
+    var before = (Stats.ageMs || 0) + (Stats.ipcMs || 0);   /* how old the newest block already is when it reaches the page */
+    for (var j = 0; j < n; j++) {
+      var dst = Scope.pool[Scope.poolAt];
+      for (var ch = 0; ch < 14; ch++) if (mask & (1 << ch)) { dst.set(f.subarray(off, off + VB), ch * VB); off += VB; }
+      if (Scope.q.length < 8) { Scope.q.push(dst); Scope.qt.push(now - before); Scope.poolAt = (Scope.poolAt + 1) % Scope.pool.length; }
+      Stats.blocks++;
+    }
+    onEngine({ t: 'viz', beat: beat, playing: playing, ext: !!ext });
+  }
   /* 7 brightness steps (the last is the faint retrace) by 8 hue steps for the gradient */
   for (var bi = 0; bi < 56; bi++) Scope.seg.push(null);
   for (bi = 0; bi < 5; bi++) Scope.last.push({ x: 0, y: 0, ok: false });
@@ -513,13 +567,16 @@
     tickTimeline(); tickAnim(); tickChain();
     var c = Scope.c; if (!c) return;
     now = now || performance.now();
-    var minGap = S.ui.saver ? 1000 / 30 : 1000 / 60;
+    var step = perfStep(), minGap = 1000 / PERF_STEPS[step].fps;
+    var need = scopeMask();
+    if (need !== Scope.mask) { Scope.mask = need; if (hostBridge) try { hostBridge.postMessage({ t: 'scopeMask', m: need }); } catch (e) { /* not in the app */ } }
     if (lastDraw && now - lastDraw < minGap - 2) return;
-    var frames60 = lastDraw ? Math.min(6, (now - lastDraw) / (1000 / 60)) : 1;
+    var gap = lastDraw ? now - lastDraw : minGap, frames60 = lastDraw ? Math.min(6, gap / (1000 / 60)) : 1;
     lastDraw = now;
+    var t0 = performance.now();
     if (Scope.dirty) {
       Scope.dirty = false;
-      var cv = Scope.cv, rc = cv.getBoundingClientRect(), dpr = S.ui.saver ? 1 : Math.min(2, window.devicePixelRatio || 1);
+      var cv = Scope.cv, rc = cv.getBoundingClientRect(), dpr = Math.min(PERF_STEPS[step].dpr, window.devicePixelRatio || 1);
       Scope.dpr = dpr; Scope.W = cv.width = Math.max(2, Math.round(rc.width * dpr)); Scope.H = cv.height = Math.max(2, Math.round(rc.height * dpr));
       c.fillStyle = '#000'; c.fillRect(0, 0, Scope.W, Scope.H);
       Scope.last.forEach(function (o) { o.ok = false; });
@@ -536,8 +593,12 @@
       else if (S.view === 'stack') { for (l = 0; l < NL; l++) if (gp(LB(l)) > 0.001 && gp(LB(l) + 97) >= 0.5) drawTrace(buf, l, R[0], gp(LB(l) + 13), gp(LB(l) + 14) * (layerActive(l) ? 1 : 0.35)); }
       else if (S.view === 'solo') drawTrace(buf, S.sel, R[0], gp(LB() + 13), gp(LB() + 14));
       else drawTrace(buf, 4, R[0], gp(LB() + 13), 1);
+      /* audio-to-picture latency of this block: age when collected + bridge + time queued in the page until this frame */
+      var lat = now - Scope.qt[j]; Stats.latencyMs = Stats.latencyMs ? Stats.latencyMs * 0.9 + lat * 0.1 : lat;
+      if (lat > Stats.latencyWorst) Stats.latencyWorst = lat;
     }
-    q.length = 0;
+    q.length = 0; Scope.qt.length = 0;
+    perfFrame(performance.now() - t0, gap, step);
   }
 
   /* ---------- timeline ---------- */
@@ -673,7 +734,7 @@
     setPlaying(false);
     for (var n in held) send({ t: 'note', on: 0, n: +n });
     held = {}; learn = -1; seqLast = [null, null, null, null]; pinLast = [null, null, null, null];
-    S.custom = {}; Scope.q.length = 0; Scope.dirty = true;
+    S.custom = {}; Scope.q.length = 0; Scope.qt.length = 0; Scope.dirty = true;
     hooks.wipe();
     loadPreset(initData(), 'Init');
     return started ? startAudio() : Promise.resolve();
@@ -868,6 +929,8 @@
   window.VectaSonicNative = {
     engine: function (m) { onEngine(m); },
     viz: function (s, beat, playing, ext) { onEngine({ t: 'viz', buf: unb64(s), beat: beat, playing: playing, ext: !!ext }); },
+    vizN: vizN,
+    sys: function (lowPower, thermal) { perfSys(!!lowPower, +thermal || 0); },
     link: function (on) { link.nativeOn = !!on; },
     pc: function (n) { onMidi({ data: [0xc0, n | 0] }); },
     param: hostParam,

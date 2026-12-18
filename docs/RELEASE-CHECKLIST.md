@@ -2,6 +2,22 @@
 
 Update in place instead of re-auditing. Statuses: PASS · FAIL · BLOCKED · NOT TESTED · REQUIRES PHYSICAL DEVICE.
 
+## State (2026-12-18)
+
+Branch `audit/scope-pipeline`: scope pipeline and About (docs/AUDIT-2026-12.md, second audit). Browser and C++ tests pass;
+**not yet built by Xcode** because GitHub stopped starting macOS jobs (billing). Next: clear the billing notice, run Native
+checks (runner `xcode-27`, iPhone and iPad), then merge and run TestFlight.
+
+| # | Item | Status | Evidence / notes |
+|---|---|---|---|
+| S1 | Scope ring (no tearing, no waiting, stale skipped) | PASS | `rt_test` under ThreadSanitizer |
+| S2 | Engine sound unchanged | PASS | `compare.js` 0 differ |
+| S3 | Interface: masks, every block drawn, Low Power/heat, automatic quality, About, policy | PASS | ui18 32/32 (headless Chromium) |
+| S4 | Xcode 27 build | BLOCKED | runner not started: GitHub billing |
+| S5 | XCTests on iPhone and iPad simulators | BLOCKED | same |
+| S6 | App on simulator with -VSMeasure | BLOCKED | same |
+| S7 | Frame rate, latency, CPU, heat on a real iPhone and iPad | REQUIRES PHYSICAL DEVICE | |
+
 ## State (2026-12-16)
 
 Latest TestFlight upload: **1.0 (23)**, after the performance and stability audit (docs/AUDIT-2026-12.md). Build 21 appears in App Store Connect as 1.0 (1): XcodeGen had fixed the version numbers, now taken from the project settings.

@@ -18,7 +18,14 @@ public final class VSViewController: AUViewController, AUAudioUnitFactory, WKScr
     public var isStandalone = false
     /// Standalone app: called when the user turns Keep screen awake on or off.
     public var keepAwakeChanged: ((Bool) -> Void)?
+    /// Standalone app: opens a link from the About page (an extension cannot open URLs itself).
+    public var openURL: ((URL) -> Void)?
     private var saver = false
+    // scope delivery
+    private var scopeMask: UInt32 = 0x3FFF                     // channels the current view draws (set by the interface)
+    private var inFlight = false                               // a scope delivery the page has not finished yet
+    private var skippedWhileBusy = 0
+    private var sysTick = 0, lastSys = ""
 
     // Called by the host (in the extension) to create the Audio Unit.
     public func createAudioUnit(with componentDescription: AudioComponentDescription) throws -> AUAudioUnit {
@@ -35,7 +42,9 @@ public final class VSViewController: AUViewController, AUAudioUnitFactory, WKScr
         let config = WKWebViewConfiguration()
         config.userContentController.add(WeakHandler(self), name: "vectasonic")
         // tells the interface whether it runs in the app (which controls screen sleep) or inside a host
-        config.userContentController.addUserScript(WKUserScript(source: "window.VS_STANDALONE = \(isStandalone ? "true" : "false");",
+        let info = Bundle.main.infoDictionary ?? [:]
+        let version = "\(info["CFBundleShortVersionString"] as? String ?? "1.0") (\(info["CFBundleVersion"] as? String ?? "1"))"
+        config.userContentController.addUserScript(WKUserScript(source: "window.VS_STANDALONE = \(isStandalone ? "true" : "false"); window.VS_CAN_OPEN = \(isStandalone ? "true" : "false"); window.VS_VERSION = '\(version)';",
                                                                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
         config.allowsInlineMediaPlayback = true
         let web = WKWebView(frame: view.bounds, configuration: config)
@@ -61,7 +70,7 @@ public final class VSViewController: AUViewController, AUAudioUnitFactory, WKScr
         super.viewWillAppear(animated)
         if link == nil {
             let l = CADisplayLink(target: WeakTick(self), selector: #selector(WeakTick.tick))
-            l.preferredFramesPerSecond = saver ? 15 : 30
+            setRate(l)
             l.add(to: .main, forMode: .common)
             link = l
         }
@@ -69,8 +78,9 @@ public final class VSViewController: AUViewController, AUAudioUnitFactory, WKScr
 
     public override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        link?.invalidate()
+        link?.invalidate()                                       // no scope work while the view is not on screen
         link = nil
+        inFlight = false
         if isStandalone { keepAwakeChanged?(false) }          // never keep the screen on for a view that is gone
     }
 
@@ -102,17 +112,81 @@ public final class VSViewController: AUViewController, AUAudioUnitFactory, WKScr
         // Global > Power: Battery saver halves the scope's data rate; Keep screen awake goes to the app
         if body["t"] as? String == "power" {
             saver = (body["saver"] as? Bool) == true
-            link?.preferredFramesPerSecond = saver ? 15 : 30
+            if let l = link { setRate(l) }
             if isStandalone { keepAwakeChanged?((body["awake"] as? Bool) == true) }
             return
         }
+        // the channels the current scope view draws (quad: 12, stack: 3 per shown layer, solo: 3, master: 2)
+        if body["t"] as? String == "scopeMask" { scopeMask = UInt32(truncatingIfNeeded: (body["m"] as? Int) ?? 0x3FFF) & 0x3FFF; if scopeMask == 0 { scopeMask = 0x3FFF }; return }
+        // About: only our own website, privacy policy and support address, opened outside the interface
+        if body["t"] as? String == "open", let s = body["url"] as? String, let url = URL(string: s), Self.allowed(url) { openURL?(url); return }
         guard let unit = audioUnit else { return }
         if let reply = unit.handleMessage(body) as? [String: Any] { send("VectaSonicNative.engine", reply) }
     }
 
+    static func allowed(_ url: URL) -> Bool {
+        if url.scheme == "mailto" { return url.absoluteString.lowercased().hasPrefix("mailto:dmtcymatics@humanoid.net") }
+        return url.scheme == "https" && url.host?.lowercased() == "dreammusictemple.github.io"
+    }
+    // The interface page never navigates away: our own links open outside it, anything else is ignored.
+    public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        let url = navigationAction.request.url
+        if url?.isFileURL == true || url?.scheme == "about" { decisionHandler(.allow); return }
+        if let url = url, navigationAction.navigationType == .linkActivated, Self.allowed(url) { openURL?(url) }
+        decisionHandler(.cancel)
+    }
+
+    // Up to 60 deliveries a second (30 with Battery saver); every block the audio thread finished is delivered.
+    /* Measurement mode, for the simulator check in CI only: launched with -VSMeasure, the app prints the scope's own figures
+       (frames, draw time, latency, quality step) with CPU and memory about every 5 seconds. Nothing is stored or sent. */
+    static let measuring = ProcessInfo.processInfo.arguments.contains("-VSMeasure")
+    private var lastCPU = 0.0, lastWall = 0.0
+    private func report(_ unit: VSAudioUnit, _ web: WKWebView) {
+        var ru = rusage(); getrusage(RUSAGE_SELF, &ru)
+        let cpu = Double(ru.ru_utime.tv_sec + ru.ru_stime.tv_sec) + Double(ru.ru_utime.tv_usec + ru.ru_stime.tv_usec) / 1e6
+        let wall = CACurrentMediaTime(), load = lastWall > 0 ? (cpu - lastCPU) / (wall - lastWall) * 100 : 0
+        lastCPU = cpu; lastWall = wall
+        var info = task_vm_info_data_t(), count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let kr = withUnsafeMutablePointer(to: &info) { $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) } }
+        let mb = kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : -1
+        let native = String(format: "app cpu %.0f%% (all threads), memory %.0f MB, blocks made %lu delivered %lu, deliveries skipped while page busy %ld, audio buffers skipped %lu",
+                            load, mb, unit.scopeMade, unit.scopeDelivered, skippedWhileBusy, unit.renderMisses)
+        web.evaluateJavaScript("JSON.stringify(window.__vsStats||{})") { r, _ in
+            let line = "[measure] \(native) | page \(r as? String ?? "?")\n"
+            // measurement mode only: a file in the app's own Documents folder that CI reads from the simulator
+            if let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                let url = dir.appendingPathComponent("vs-measure.txt")
+                if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+                else { try? Data(line.utf8).write(to: url) }
+            }
+        }
+    }
+
+    private func setRate(_ l: CADisplayLink) {
+        l.preferredFrameRateRange = saver ? CAFrameRateRange(minimum: 20, maximum: 30, preferred: 30) : CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+    }
+
     fileprivate func tick() {
         guard pageReady, let unit = audioUnit, let web = webView else { return }
-        if let scope = unit.takeScopeBase64() { web.evaluateJavaScript("VectaSonicNative.viz('\(scope)',\(unit.scopeBeat.isFinite ? unit.scopeBeat : 0),\(unit.scopePlaying ? "true" : "false"),\(unit.scopeExternal ? "true" : "false"))", completionHandler: nil) }
+        // Scope: never queue work behind a delivery the page is still handling. The blocks wait in the ring (stale ones are
+        // dropped there), so latency cannot build up when the page is busy.
+        if inFlight { skippedWhileBusy += 1 }
+        else {
+            var n = 0
+            if let scope = unit.takeScopeFrames(withMask: scopeMask, count: &n) {
+                inFlight = true
+                let js = "VectaSonicNative.vizN('\(scope)',\(n),\(scopeMask),\(unit.scopeBeat.isFinite ? unit.scopeBeat : 0),\(unit.scopePlaying ? "true" : "false"),\(unit.scopeExternal ? "true" : "false"),\(String(format: "%.2f", unit.scopeAgeMs)),\(String(format: "%.0f", Date().timeIntervalSince1970 * 1000)))"
+                web.evaluateJavaScript(js) { [weak self] _, _ in self?.inFlight = false }
+            }
+        }
+        // Low Power Mode and the thermal state: the interface lowers its drawing cost by itself (checked twice a second)
+        sysTick += 1
+        if sysTick % 30 == 1 {
+            let p = ProcessInfo.processInfo
+            let sys = "\(p.isLowPowerModeEnabled ? "true" : "false"),\(p.thermalState.rawValue)"
+            if sys != lastSys { lastSys = sys; web.evaluateJavaScript("VectaSonicNative.sys(\(sys))", completionHandler: nil) }
+        }
+        if Self.measuring && sysTick % 300 == 0 { report(unit, web) }
         for case let event as [String: Any] in unit.takeEvents() {
             guard let kind = event["t"] as? String else { continue }
             switch kind {

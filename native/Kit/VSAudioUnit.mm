@@ -16,6 +16,7 @@
 #include <vector>
 #include "../Engine/VSEngine.hpp"
 #include "../Engine/VSParamQueue.hpp"
+#include "../Engine/VSScopeRing.hpp"
 #include "VectaLink.h"
 
 namespace {
@@ -56,11 +57,8 @@ struct Kernel : vs::Host {
     vs::ParamQueue<1024> params;                        // interface and host -> audio thread, lock-free
     std::atomic<uint32_t> missed { 0 };                 // buffers rendered as silence because an edit held the lock
 
-    // scope: the audio thread writes whole buffers alternately; the main thread reads the last finished one
-    float scope[2][vs::VB * 14];
-    std::atomic<int> scopeReady { -1 };
-    std::atomic<uint32_t> scopeCount { 0 };
-    int scopeWrite = 0;
+    // scope: every finished block (VB points x 14 channels) goes into a ring the interface drains; see VSScopeRing.hpp
+    vs::ScopeRing<8, vs::VB * 14> scope;
 
     // small event mailboxes, audio thread -> main thread
     std::atomic<uint32_t> ccQueue[64];
@@ -87,15 +85,11 @@ struct Kernel : vs::Host {
     AUHostMusicalContextBlock musicalContext = nil;
     AUHostTransportStateBlock transportState = nil;
 
-    Kernel() { for (auto &f : errFlag) f.store(false); for (auto &q : ccQueue) q.store(0); for (auto &q : paramQueue) q.store(0); memset(scope, 0, sizeof scope); memset(errText, 0, sizeof errText); }
+    Kernel() { for (auto &f : errFlag) f.store(false); for (auto &q : ccQueue) q.store(0); for (auto &q : paramQueue) q.store(0); memset(errText, 0, sizeof errText); }
 
     void viz(const float *buf, double beat, bool playing) override {
-        memcpy(scope[scopeWrite], buf, sizeof(float) * vs::VB * 14);
-        scopeBeat.store(beat, std::memory_order_relaxed); scopePlaying.store(playing, std::memory_order_relaxed);
         extOn.store(engine && engine->extOn, std::memory_order_relaxed);
-        scopeReady.store(scopeWrite, std::memory_order_release);
-        scopeCount.fetch_add(1, std::memory_order_release);
-        scopeWrite ^= 1;
+        scope.push(buf, beat, playing);                   // one copy, no wait; dropped if the interface is not reading
     }
     void scriptError(int layer, const char *message) override {
         if (layer < 0 || layer > 3) return;
@@ -220,7 +214,9 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
     AUParameterTree *_tree;
     NSMutableDictionary<NSString *, NSDictionary *> *_cache;   // latest message of each kind, to rebuild the engine
     NSMutableData *_allParams;                   // 600 floats: the current value of every parameter
-    uint32_t _scopeSeen;
+    NSMutableData *_scopeOut;                    // reused for every delivery: no allocation per frame once grown
+    double _scopeAgeMs;
+    NSUInteger _scopeDelivered;
     double _scopeBeat;
     BOOL _scopePlaying;
     BOOL _applyingFromInterface;
@@ -623,16 +619,27 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
 - (double)scopeBeat { return _scopeBeat; }
 - (BOOL)scopePlaying { return _scopePlaying; }
 
-- (NSString *)takeScopeBase64 {
-    const uint32_t count = _kernel.scopeCount.load(std::memory_order_acquire);
-    if (count == _scopeSeen) return nil;
-    _scopeSeen = count;
-    const int ready = _kernel.scopeReady.load(std::memory_order_acquire);
-    if (ready < 0) return nil;
-    _scopeBeat = _kernel.scopeBeat.load(std::memory_order_relaxed); _scopePlaying = _kernel.scopePlaying.load(std::memory_order_relaxed);
-    NSData *d = [NSData dataWithBytes:_kernel.scope[ready] length:sizeof(float) * vs::VB * 14];
-    return [d base64EncodedStringWithOptions:0];
+- (NSString *)takeScopeFramesWithMask:(uint32_t)mask count:(NSInteger *)count {
+    // every block not yet shown, at most 4 blocks (85 ms) old, with only the channels the current view draws
+    mask &= 0x3FFFu; if (!mask) mask = 0x3FFFu;
+    int ch[14], nc = 0; for (int i = 0; i < 14; i++) if (mask & (1u << i)) ch[nc++] = i;
+    if (!_scopeOut) _scopeOut = [NSMutableData dataWithCapacity:sizeof(float) * vs::VB * 14 * 8];
+    _scopeOut.length = 0;
+    NSMutableData *out = _scopeOut; int64_t newestNs = 0; double beat = _scopeBeat; BOOL playing = _scopePlaying;
+    const uint32_t n = _kernel.scope.pop([&](const decltype(_kernel.scope)::Block &b) {
+        for (int k = 0; k < nc; k++) [out appendBytes:b.data + ch[k] * vs::VB length:sizeof(float) * vs::VB];
+        beat = b.beat; playing = b.playing; newestNs = b.madeNs;
+    });
+    if (count) *count = n;
+    if (!n) return nil;
+    _scopeBeat = beat; _scopePlaying = playing;
+    _scopeAgeMs = (double)(decltype(_kernel.scope)::nowNs() - newestNs) / 1e6;
+    _scopeDelivered += n;
+    return [out base64EncodedStringWithOptions:0];
 }
+- (double)scopeAgeMs { return _scopeAgeMs; }
+- (NSUInteger)scopeDelivered { return _scopeDelivered; }
+- (NSUInteger)scopeMade { return (NSUInteger)_kernel.scope.made.load(std::memory_order_relaxed); }
 
 - (NSArray<NSDictionary *> *)takeEvents {
     NSMutableArray *out = [NSMutableArray array];
