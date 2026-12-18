@@ -722,10 +722,25 @@ function VSEngineFactory() {
   /* ---------- engine ---------- */
   /* effect auto-sweep: for each effect type, the zero point of each of its four parameters (-1 = not swept).
      With a slot's Speed above zero, swept parameters travel from the zero point to the set value and back. */
-  const FZ = [null, [-1, 0, 1, -1], [0, 1, -1, -1], [0.5, -1, -1, -1], [0, -1, -1, -1], [0, -1, -1, -1], [1, -1, -1, -1], [0, -1, -1, -1], [0.5, -1, -1, -1], [0.5, -1, -1, -1],
+  const FZ = [null, [-1, -1, 1, -1], [0, 1, -1, -1], [0.5, -1, -1, -1], [0, -1, -1, -1], [0, -1, -1, -1], [1, -1, -1, -1], [0, -1, -1, -1], [0.5, -1, -1, -1], [0.5, -1, -1, -1],
     [0, 0, -1, -1], [0, -1, -1, -1], [0, -1, -1, -1], [0, -1, -1, -1], [0, -1, -1, -1], [0, 1, -1, -1], [0.5, -1, -1, -1], [0.5, -1, -1, -1],
-    [0, -1, -1, -1], [-1, -1, -1, -1], [0, -1, -1, -1], [0.5, 0.5, -1, -1], [0, -1, -1, -1], [0.5, -1, 0, -1], [-1, -1, -1, -1], [0.5, -1, 0.5, -1], [-1, -1, -1, -1], [0.5, -1, 0.5, -1]];
+    [0, -1, -1, -1], [-1, -1, -1, -1], [0, -1, -1, -1], [0.5, 0.5, -1, -1], [0, -1, -1, -1], [0.5, -1, 0, -1], [-1, -1, -1, -1], [0.5, -1, 0.5, -1], [-1, -1, -1, -1], [0.5, -1, 0.5, -1],
+    [-1, 0, -1, -1], [-1, -1, 0, -1], [0, -1, 0.5, -1]];
   const FR = [1, 0.618, 0.382, 0.5];
+  /* Duplicate formations: copies per row, top row first (2 side by side, 2 x 2, two rows of four, 3 x 3, 4 x 4; odd counts in triangles) */
+  const FROWS = [[1], [1], [2], [1, 2], [2, 2], [2, 3], [3, 3], [3, 4], [4, 4], [3, 3, 3], [1, 2, 3, 4], [3, 4, 4], [4, 4, 4], [3, 5, 5], [4, 5, 5], [1, 2, 3, 4, 5], [4, 4, 4, 4]];
+  /* the Grid position square for step k in the moving patterns: 3 diagonal, 4 rows, 5 columns, 7 around the edge (s0 = start square) */
+  function gpSq(mode, k, s0) {
+    if (mode === 3) { const tf = ((s0 & 7) + k) % 14, tr = ((s0 >> 3) + k) % 14, f = (tf + 14) % 14, r = (tr + 14) % 14; return (f < 8 ? f : 14 - f) + (r < 8 ? r : 14 - r) * 8; }
+    if (mode === 4) { const i = (((s0 + k) % 64) + 64) % 64, r = i >> 3, f = i & 7; return (r & 1 ? 7 - f : f) + r * 8; }
+    if (mode === 5) { const i = ((((s0 & 7) * 8 + (s0 >> 3) + k) % 64) + 64) % 64, c = i >> 3, r = i & 7; return c + (c & 1 ? 7 - r : r) * 8; }
+    const f0 = s0 & 7, r0 = s0 >> 3;
+    let st = 0;   /* where the start square sits on the edge path, a1 right to h1, up to h8, left to a8, down to a2 */
+    if (r0 === 0) st = f0; else if (f0 === 7) st = 7 + r0; else if (r0 === 7) st = 14 + (7 - f0); else if (f0 === 0) st = 21 + (7 - r0);
+    const i = (((st + k) % 28) + 28) % 28;
+    if (i < 7) return i; if (i < 14) return 7 + (i - 7) * 8; if (i < 21) return (7 - (i - 14)) + 56; return (7 - (i - 21)) * 8;
+  }
+  function sstep(x) { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
   /* tempo-synced lengths for the Jump effect, in bars */
   const RATIO = [1 / 32, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 4, 8, 16, 32];
   /* effect loops (parameters 30 to 61, one per slot): 0 means for ever */
@@ -759,6 +774,10 @@ function VSEngineFactory() {
         lsig: new Int32Array(8).fill(-1), lc: new Float64Array(8), ldone: new Uint8Array(8), sc: new Float64Array(8), sbt: new Float64Array(8),
         gsq: [[], [], [], [], [], [], [], []], gkK: new Float64Array(8), gkSq: new Int32Array(8), gkPv: new Int32Array(8), gkS0: new Int32Array(8).fill(-1),
         z2N: 0, z2T: 0, z2Ax: 1, zph2: 0, flyN: 0, flyS: 0, flyF: 0, flyPh: 0, gpOn: 0, gx: 0, gy: 0, gs: 1, wobZ: 0, wobT: -1, bendAx: 0, shz: 0,
+        /* Duplicate: layout, and each copy's centre and scale (Z zoom included), worked out once per block */
+        dupLay: 0, dCx: new Float64Array(16), dCy: new Float64Array(16), dS: new Float64Array(16),
+        /* Explode, Cinematic, Polar warp */
+        exE: 0, exPat: 0, exD: 0, exTb: 0, exN: 8, cin: 0, cinA: 0, cinPh: 0, cinK: 0, cinAm: 0, cinClk: 0, pol: 0, polM: 0, polTw: 0, polRot: 0,
         /* masks: this layer's outline (256 points, recorded as it is drawn) and its inside, as a 128 x 128 map */
         mk: new Float32Array(512), mkGrid: new Uint8Array(16384), mkAge: 1e9, mkOn: 0, mkT: -1, mkInv: 0, mkEdge: 0, mkShow: 1,
         fxMask: -1, fxMkI: 0, fxMkE: 0, fxMkS: 1, smkT: -1, smkI: 0, smkE: 0, smkS: 1
@@ -1011,12 +1030,12 @@ function VSEngineFactory() {
       L.act = P[b + 16] >= 0.5 ? 0 : anySolo ? (P[b + 17] >= 0.5 ? 1 : 0) : 1;
       L.tx = P[b + 4]; L.ty = P[b + 5]; L.tz = P[b + 6];
       L.dupN = 1; L.dupOff = 0; L.dupSpr = 1; L.fold = 0; L.wob = 0; L.crush = 0; L.trLen = 1;
-      L.kal = 0; L.tw = 0; L.bend = 0; L.rip = 0; L.pulse = 1; L.jit = 0; L.sm = 1; L.dash = 0; L.fish = 0; L.hide = 0; L.ball = 0; L.grid = 0; L.flo = 0; L.shx = 0; L.shy = 0; L.strA = 0; L.zN = 0; L.z2N = 0; L.flyN = 0; L.gpOn = 0; L.wobZ = 0; L.wobT = -1; L.bendAx = 0; L.shz = 0; L.fxMask = -1;
+      L.kal = 0; L.tw = 0; L.bend = 0; L.rip = 0; L.pulse = 1; L.jit = 0; L.sm = 1; L.dash = 0; L.fish = 0; L.hide = 0; L.ball = 0; L.grid = 0; L.flo = 0; L.shx = 0; L.shy = 0; L.strA = 0; L.zN = 0; L.z2N = 0; L.flyN = 0; L.gpOn = 0; L.wobZ = 0; L.wobT = -1; L.bendAx = 0; L.shz = 0; L.fxMask = -1; L.exE = 0; L.cin = 0; L.pol = 0;
       L.onn = P[b + 97] >= 0.5 ? 1 : 0;
       let spun = false;
       for (let s = 0; s < 8; s++) {
         const o = b + 20 + s * 5, type = Math.round(P[o]);
-        if (!type || P[o + 1] < 0.5 || type > 27) { L.fph[s] = 0; continue; }
+        if (!type || P[o + 1] < 0.5 || type > 30) { L.fph[s] = 0; continue; }
         /* Loops: how many times the effect's motion runs before it rests (0 = for ever). Counting restarts when the
            effect or its loop setting changes, and whenever the timeline starts playing. */
         const li = (b - 100) / 100, nIdx = Math.max(0, Math.min(6, Math.round(P[30 + li * 8 + s]))), N = LOOPN[nIdx], sig = type * 16 + nIdx;
@@ -1033,7 +1052,40 @@ function VSEngineFactory() {
           if (z[2] >= 0) p3 = z[2] + (p3 - z[2]) * (0.5 - 0.5 * Math.cos(TAU * ph * FR[2]));
         } else L.fph[s] = 0;
         switch (type) {
-          case 1: L.dupN = 1 + Math.round(p1 * 7); L.dupOff = p2 * 0.6; L.dupSpr = 0.3 + 0.7 * p3; break;
+          /* Duplicate: Count (1 to 16), Layout (0 formation, 1 row, 2 column, 3 ring, 4 diagonal, 5 nested), Spacing, Z motion.
+             The first four lay copies side by side on the screen; diagonal and nested keep the earlier 3D placement. */
+          case 1: {
+            const n = 1 + Math.round(p1 * 15), lay = Math.min(5, Math.floor(p2 * 6)), zm = Math.min(7, Math.floor(p4 * 8)), sp = 0.3 + 0.7 * p3;
+            const zc = N ? L.sbt[s] : this.beat, zi = Math.floor(zc), zf = zc - zi;
+            L.dupN = n; L.dupLay = lay; L.dupOff = lay === 4 ? p3 * 0.6 : 0; L.dupSpr = lay === 5 ? sp : 1;
+            const rows = FROWS[n], R = lay === 0 ? rows.length : 1;
+            let C = 1; if (lay === 0) for (let r = 0; r < R; r++) if (rows[r] > C) C = rows[r];
+            const cell = lay === 0 ? 2 / (R > C ? R : C) : 2 / n;
+            let k = 0;
+            for (let r = 0; r < R; r++) {
+              const m = lay === 0 ? rows[r] : n;
+              for (let i = 0; i < m; i++, k++) {
+                let cx = 0, cy = 0, h = 1, par = k & 1;
+                if (lay === 0) { cx = (i - (m - 1) / 2) * cell; cy = ((R - 1) / 2 - r) * cell; h = cell / 2; par = (r + i) & 1; }
+                else if (lay === 1) { cx = (k - (n - 1) / 2) * cell; h = cell / 2; }
+                else if (lay === 2) { cy = ((n - 1) / 2 - k) * cell; h = cell / 2; }
+                else if (lay === 3) { const a = Math.PI / 2 - k * TAU / n; cx = 0.6 * Math.cos(a); cy = 0.6 * Math.sin(a); h = n <= 2 ? 0.4 : Math.min(0.4, 0.6 * Math.sin(Math.PI / n)); }
+                /* Z motion: each copy comes toward you (bigger) and goes back (smaller) on its own, in time with the tempo */
+                let z = 0;
+                if (zm === 1) { const a = ihash(k * 7919 + zi * 131 + 17) * 2 - 1, b2 = ihash(k * 7919 + (zi + 1) * 131 + 17) * 2 - 1; z = a + (b2 - a) * sstep(zf); }
+                else if (zm === 2) z = Math.sin(TAU * (zc / 4 - k / n));
+                else if (zm === 3) z = Math.sin(TAU * (zc / 4 - Math.sqrt(cx * cx + cy * cy) * 0.8));
+                else if (zm === 4) z = (par ? 1 : -1) * Math.sin(TAU * zc / 4);
+                else if (zm === 5) z = Math.sin(TAU * zc / 4);
+                else if (zm === 6) { let d = (zc - k) % n; if (d < 0) d += n; z = d < 1 ? Math.sin(Math.PI * d) : 0; }
+                else if (zm === 7) { const q = zc / 2 + ihash(k * 7919 + 5); z = Math.abs(Math.sin(Math.PI * q)) * 2 - 1; }
+                const zs = zm ? Math.pow(2, 0.6 * z) : 1;
+                L.dCx[k] = cx; L.dCy[k] = cy; L.dS[k] = (lay === 5 ? Math.pow(sp, k) : lay === 4 ? 1 : h * sp) * zs;
+              }
+            }
+            if (zm) cyc = P[1] / 60 / 4;
+            break;
+          }
           case 2: L.fold = 1; L.drive = 1 + p1 * 7; L.thr = 0.2 + 0.8 * p2; L.fmix = p3; break;
           case 3: { spun = true; const r = (p1 * 2 - 1) * 2; if (run) L.spin[Math.min(2, Math.floor(p2 * 3))] += r * TAU * dt; cyc = Math.abs(r); break; }
           case 4: L.wob = p1 * 0.4; L.wobRate = p2 * 8; L.wobWaves = 1 + Math.round(p3 * 11); L.wobZ = (p4 * 2 - 1) * 0.4; if (N) L.wobT = L.sc[s]; cyc = p2 * 8; break;
@@ -1065,8 +1117,10 @@ function VSEngineFactory() {
           case 25: L.z2N = 2 + Math.round(p2 * 10); L.z2T = (p3 * 2 - 1) * 2; L.z2Ax = Math.min(2, Math.floor(p4 * 3)); if (run) L.zph2 += (p1 * 2 - 1) * P[1] / 60 * dt; L.zph2 -= Math.floor(L.zph2); cyc = Math.abs(p1 * 2 - 1) * P[1] / 60 / L.z2N; break;
           /* Grid position: an invisible 8 x 8 board; the object moves from square to square, one move per step */
           case 24: {
-            const stepB = RATIO[Math.round(p2 * 10)] * 4, list = L.gsq[s], mode = p1 < 1 / 3 ? 0 : p1 < 2 / 3 ? 1 : 2;
-            const typed = mode === 0 && list.length > 0, per = typed ? list.length : 8;
+            /* Moves: 0 typed squares, 1 random, 2 knight, 3 diagonal (bounces off the edges), 4 row by row, 5 column by column,
+               6 vanish and reappear on a random square, 7 round the edge of the board */
+            const stepB = RATIO[Math.round(p2 * 10)] * 4, list = L.gsq[s], mode = Math.min(7, Math.floor(p1 * 8));
+            const typed = mode === 0 && list.length > 0, per = typed ? list.length : mode === 3 ? 14 : mode === 4 || mode === 5 ? 64 : mode === 7 ? 28 : 8;
             const clock = N ? L.sbt[s] : this.beat, q = clock / stepB, k = Math.floor(q), f = q - k;
             let cur, prev;
             if (typed) { const n = list.length; cur = list[((k % n) + n) % n]; prev = list[(((k - 1) % n) + n) % n]; }
@@ -1082,9 +1136,11 @@ function VSEngineFactory() {
                 L.gkPv[s] = c0; L.gkSq[s] = pick; L.gkK[s]++;
               }
               cur = L.gkSq[s]; prev = k > 0 ? L.gkPv[s] : cur;
-            } else { cur = Math.floor(ihash(k * 31 + s * 7 + 11) * 64); prev = Math.floor(ihash((k - 1) * 31 + s * 7 + 11) * 64); }
+            } else if (mode >= 3 && mode !== 6) { const s0 = list.length ? list[0] : 0; cur = gpSq(mode, k, s0); prev = gpSq(mode, k - 1, s0); }
+            else { cur = Math.floor(ihash(k * 31 + s * 7 + 11) * 64); prev = Math.floor(ihash((k - 1) * 31 + s * 7 + 11) * 64); }
             let g = 1;
-            if (p3 > 0.01) { g = f / p3; g = g > 1 ? 1 : g; g = g * g * (3 - 2 * g); }
+            if (mode === 6) { prev = cur; if (f < (p3 < 0.01 ? 0.25 : p3 > 0.9 ? 0.9 : p3)) L.hide = 1; }
+            else if (p3 > 0.01) { g = f / p3; g = g > 1 ? 1 : g; g = g * g * (3 - 2 * g); }
             const cx = -0.875 + 0.25 * (cur & 7), cy = -0.875 + 0.25 * (cur >> 3), px = -0.875 + 0.25 * (prev & 7), py = -0.875 + 0.25 * (prev >> 3);
             L.gpOn = 1; L.gx = px + (cx - px) * g; L.gy = py + (cy - py) * g; L.gs = 0.125 * (1 + 7 * p4);
             cyc = P[1] / 60 / (stepB * per); break;
@@ -1094,6 +1150,38 @@ function VSEngineFactory() {
           case 19: L.grid = 1 + Math.round(p1 * 4); L.gridS = 0.4 + 0.6 * p2; break;
           case 20: L.flo = p1 * 0.6; L.floN = 1 + Math.round(p2 * 15); if (run) L.floPh += (p3 * 2 - 1) * 2 * dt; L.floPh -= Math.floor(L.floPh); cyc = Math.abs(p3 * 2 - 1) * 2; break;
           case 21: L.shx = (p1 * 2 - 1) * 1.5; L.shy = (p2 * 2 - 1) * 1.5; L.shz = (p3 * 2 - 1) * 1.5; break;
+          /* Explode: the object's lines come apart and fly out (radial, square, random or spiral), then fly back.
+             Distance 100% sends them off screen. Cycle Held keeps them apart. */
+          case 28: {
+            const ci = Math.round(p3 * 11);
+            L.exPat = Math.min(3, Math.floor(p1 * 4)); L.exD = p2 >= 0.995 ? 4 : p2 * 2.5; L.exTb = p4 * 2;
+            L.exN = Math.max(8, Math.min(64, Math.round(L.n / 8)));
+            if (!ci) L.exE = 1;
+            else {
+              const cb = RATIO[ci - 1] * 4, q = (N ? L.sbt[s] : this.beat) / cb, ph = q - Math.floor(q);
+              L.exE = ph < 0.1 ? 0 : ph < 0.45 ? sstep((ph - 0.1) / 0.35) : ph < 0.6 ? 1 : ph < 0.95 ? 1 - sstep((ph - 0.6) / 0.35) : 0;
+              cyc = P[1] / 60 / cb;
+            }
+            break;
+          }
+          /* Cinematic: one of twelve moves, on a tempo-synced cycle. Amount sets how strong; Hold is the share of the cycle
+             spent at rest, fully formed (for the reveals). */
+          case 29: {
+            const cb = RATIO[Math.round(p2 * 10)] * 4, clk = N ? L.sbt[s] : this.beat, q = clk / cb, k = Math.floor(q), ph = q - k, hold = p4 * 0.8;
+            L.cin = 1 + Math.min(11, Math.floor(p1 * 12)); L.cinPh = ph; L.cinK = k; L.cinAm = p3; L.cinClk = clk;
+            L.cinA = ph >= 1 - hold ? 1 : ph / (1 - hold);
+            if (L.cin === 10) { const st = Math.floor(clk * 8); if (ihash(st * 31 + 7) < 0.3 * p3) L.hide = 1; }
+            cyc = P[1] / 60 / cb;
+            break;
+          }
+          /* Polar warp: bends the picture round a centre (rows become rings), unrolls rings into rows, or makes a tunnel */
+          case 30: {
+            L.pol = p1; L.polM = Math.min(2, Math.floor(p2 * 3)); L.polTw = (p3 * 2 - 1) * 2;
+            const sp2 = (p4 * 2 - 1) * 1;
+            if (run) { L.polRot += sp2 * TAU * P[1] / 60 * dt; if (L.polRot > 1e4 || L.polRot < -1e4) L.polRot %= TAU; }
+            cyc = Math.abs(sp2) * P[1] / 60;
+            break;
+          }
           case 17: {
             /* Jump: the object shows at its own place, vanishes, shows at the second place, vanishes, and repeats; both times are tempo-synced */
             const vis = RATIO[Math.round(p3 * 10)] * 4, k4 = Math.round(p4 * 11), gap = k4 ? RATIO[k4 - 1] * 4 : 0, jc = vis + gap;
@@ -1125,7 +1213,38 @@ function VSEngineFactory() {
       let i0 = f | 0; if (i0 >= n) i0 = n - 1;
       const fr = L.dots ? 0 : f - i0; let i1 = i0 + 1; if (i1 >= n) i1 = 0;
       const a = i0 * 4, c = i1 * 4;
-      this.xf(L, tab[a] + (tab[c] - tab[a]) * fr, tab[a + 1] + (tab[c + 1] - tab[a + 1]) * fr, tab[a + 2] + (tab[c + 2] - tab[a + 2]) * fr, u, t, L.dots ? 2 : tab[c + 3]);
+      let x = tab[a] + (tab[c] - tab[a]) * fr, y = tab[a + 1] + (tab[c + 1] - tab[a + 1]) * fr, z = tab[a + 2] + (tab[c + 2] - tab[a + 2]) * fr, bl = L.dots ? 2 : tab[c + 3];
+      /* Explode: each piece of the outline (a run of the table) moves as one; the pen lifts between pieces */
+      if (L.exE > 0) {
+        const ns = L.exN, fs = u * ns; let sg = Math.floor(fs); if (sg >= ns) sg = ns - 1;
+        let im = Math.floor((sg + 0.5) / ns * n); if (im >= n) im = n - 1;
+        const mx = tab[im * 4], my = tab[im * 4 + 1], mz = tab[im * 4 + 2], hv = ihash(sg * 977 + 3), e = L.exE;
+        let dx, dy, dz;
+        if (L.exPat === 2) { dx = ihash(sg * 31 + 1) * 2 - 1; dy = ihash(sg * 31 + 2) * 2 - 1; dz = ihash(sg * 31 + 5) * 2 - 1; }
+        else if (L.exPat === 1) { const m = Math.max(Math.abs(mx), Math.abs(my)); if (m < 1e-4) { dx = hv * 2 - 1; dy = 0; } else { dx = mx / m; dy = my / m; } dz = 0; }
+        else { const m = Math.sqrt(mx * mx + my * my + mz * mz); if (m < 1e-4) { dx = hv * 2 - 1; dy = ihash(sg * 31 + 2) * 2 - 1; dz = 0; } else { dx = mx / m; dy = my / m; dz = mz / m; } }
+        const k = L.exD * e * (0.6 + 0.8 * hv);
+        let ox = dx * k, oy = dy * k;
+        if (L.exPat === 3) { const a2 = e * Math.PI, c2 = Math.cos(a2), s2 = Math.sin(a2), q = ox * c2 - oy * s2; oy = ox * s2 + oy * c2; ox = q; }
+        if (L.exTb > 0) { const a2 = L.exTb * TAU * e * (hv < 0.5 ? -1 : 1), c2 = Math.cos(a2), s2 = Math.sin(a2), rx = x - mx, ry = y - my; x = mx + rx * c2 - ry * s2; y = my + rx * s2 + ry * c2; }
+        x += ox; y += oy; z += dz * k;
+        if (fs - sg < 0.04 + 1.5 * L.inc * ns) bl = 3;
+      }
+      /* Cinematic laser etch: the outline is drawn up to the laser's point, and the beam runs from there to the emitter */
+      if (L.cin === 4 && L.cinA < 1) {
+        const pr = L.cinA, bw = 0.05;
+        if (u > pr) {
+          if (u < pr + bw && pr < 0.98) {
+            let j = Math.floor(pr * n); if (j >= n) j = n - 1;
+            this.xf(L, tab[j * 4], tab[j * 4 + 1], tab[j * 4 + 2], pr, t, 0);
+            const w = (u - pr) / bw, o = this.o, ex = -0.95, ey = 0.95;
+            o[0] = o[0] + (ex - o[0]) * w; o[1] = o[1] + (ey - o[1]) * w; o[2] = 0;
+            return;
+          }
+          this.xf(L, x, y, z, u, t, bl); this.o[2] = 3; return;
+        }
+      }
+      this.xf(L, x, y, z, u, t, bl);
     }
     xf(L, x, y, z, u, t, bl) {
       if (L.wob > 0 || L.wobZ !== 0) {
@@ -1163,8 +1282,8 @@ function VSEngineFactory() {
         const a = L.z2T * TAU * z2d, c = Math.cos(a), s = Math.sin(a);
         if (L.z2Ax === 0) { const q = y * c - z * s; z = y * s + z * c; y = q; } else if (L.z2Ax === 1) { const q = x * c + z * s; z = z * c - x * s; x = q; } else { const q = x * c - y * s; y = x * s + y * c; x = q; }
       }
-      if (L.dupN > 1) {
-        const k = L.cyc % L.dupN, s = Math.pow(L.dupSpr, k), d = L.dupOff * (k - (L.dupN - 1) / 2);
+      if (L.dupN > 1 && L.dupLay >= 4) {
+        const k = L.cyc % L.dupN, s = L.dS[k], d = L.dupOff * (k - (L.dupN - 1) / 2);
         x = x * s + d; y = y * s + d * 0.6; z = z * s - d;
       }
       const m = L.m;
@@ -1179,10 +1298,21 @@ function VSEngineFactory() {
       if (L.ball > 0) { const r = Math.sqrt(X * X + Y * Y) + 1e-9, q = r / L.ballR, k = q < 1 ? L.ballR * Math.sin(q * 1.5707963267948966) / r : 1; X += (X * k - X) * L.ball; Y += (Y * k - Y) * L.ball; }
       /* Flower: the outline swells and pinches in petals around the centre */
       if (L.flo > 0) { const k = 1 + L.flo * Math.sin(L.floN * Math.atan2(Y, X) + TAU * L.floPh); X *= k; Y *= k; }
+      if (L.pol > 0) {
+        let nx, ny;
+        if (L.polM === 1) { let th = Math.atan2(Y, X) + L.polRot; th -= TAU * Math.floor((th + Math.PI) / TAU); const r = Math.sqrt(X * X + Y * Y); nx = th / Math.PI; ny = r * 2 - 1 + L.polTw * 0.25 * nx; }
+        else { const v = (Y + 1) * 0.5, r = L.polM === 2 ? 0.04 * Math.pow(25, v) : 0.12 + 0.88 * v, th = Math.PI * X + L.polRot + L.polTw * Math.PI * v; nx = r * Math.cos(th); ny = r * Math.sin(th); }
+        X += (nx - X) * L.pol; Y += (ny - Y) * L.pol;
+      }
       if (L.kal > 0) {
         const k = L.cyc % L.kal, a = k * TAU / L.kal, c = Math.cos(a), s = Math.sin(a);
         if (L.kalM && (k & 1)) X = -X;
         const q = X * c - Y * s; Y = X * s + Y * c; X = q;
+      }
+      if (L.dupN > 1) {
+        if (L.dupLay < 4) { const k = L.cyc % L.dupN, s = L.dS[k]; X = X * s + L.dCx[k]; Y = Y * s + L.dCy[k]; }
+        /* lift the pen as the beam jumps from one copy to the next */
+        if (u < 1.5 * L.inc) bl = 3;
       }
       /* Grid: the picture is drawn once in every cell of an N by N grid, one cell per pass */
       if (L.grid > 1) { const g = L.grid, k = L.cyc % (g * g), s = L.gridS / g; X = X * s + ((k % g) + 0.5) * 2 / g - 1; Y = Y * s + 1 - (Math.floor(k / g) + 0.5) * 2 / g; }
@@ -1205,6 +1335,47 @@ function VSEngineFactory() {
         }
       }
       if (L.gpOn) { X = X * L.gs + L.gx; Y = Y * L.gs + L.gy; }
+      if (L.cin > 0) {
+        const m = L.cin, A = L.cinA, am = L.cinAm, ph = L.cinPh;
+        if (m <= 3) {
+          /* wrap: leaves one side and comes back in at the other, the pen lifted off screen */
+          const off = (m === 1 ? -2.4 : 2.4) * ph;
+          let v = (m === 3 ? Y : X) + off + 1.2; v -= 2.4 * Math.floor(v / 2.4); v -= 1.2;
+          if (m === 3) Y = v; else X = v;
+          if (v > 1.02 || v < -1.02) bl = 3;
+        } else if (m === 5) {
+          /* code rain: the picture melts into falling columns of dots and forms again */
+          const g = Math.sin(Math.PI * A) * (0.3 + 0.7 * am), col = Math.floor((X + 1) * 12), cx = (col + 0.5) / 12 - 1;
+          X += (cx - X) * g;
+          if (g > 0.02) {
+            let f = ph * 3 + ihash(col * 17 + 3); f -= Math.floor(f);
+            let v = Y + 1.2 - g * 2.4 * (0.5 + 0.5 * ihash(col * 131 + 7)) * f; v -= 2.4 * Math.floor(v / 2.4); Y = v - 1.2;
+            if (ihash(Math.floor(u * 900) + col * 7) < 0.45 * g || Y > 1.02 || Y < -1.02) bl = 3; else if (g > 0.15 && bl < 2) bl = 2;
+          }
+        } else if (m === 6) { if (Y < 1.05 - 2.2 * A) bl = 3; }
+        else if (m === 7) {
+          const g = Math.floor(L.cinClk * 4), sl = Math.floor((Y + 1) * 10);
+          if (ihash(sl * 31 + g * 977) < 0.35 * am) X += (ihash(sl * 7 + g * 13) - 0.5) * 0.8 * am;
+        } else if (m === 8) {
+          const g = (A < 0.8 ? A / 0.8 : 1 - (A - 0.8) / 0.2), st = 1 + g * g * am * 3 * ihash(Math.floor(u * 512));
+          X *= st; Y *= st; if (X > 1.1 || X < -1.1 || Y > 1.1 || Y < -1.1) bl = 3;
+        } else if (m === 9) { if (Math.sqrt(X * X + Y * Y) > A * 1.6) bl = 3; }
+        else if (m === 10) {
+          const st = Math.floor(L.cinClk * 8);
+          X += (ihash(st * 13 + 1) - 0.5) * 0.03 * am; Y += (ihash(st * 17 + 3) - 0.5) * 0.08 * am + 0.01 * am * Math.sin(TAU * L.cinClk * 3);
+        } else if (m === 11) {
+          const f = L.cinClk - Math.floor(L.cinClk), bt = Math.floor(L.cinClk), e = Math.exp(-6 * f) * am * 0.12, w = Math.sin(TAU * f * 7);
+          X += e * w * (ihash(bt * 31 + 1) * 2 - 1); Y += e * w * (ihash(bt * 31 + 2) * 2 - 1);
+        } else if (m === 12) {
+          /* drop in from above and bounce to rest */
+          let b2 = A, h;
+          if (b2 < 1 / 2.75) h = 7.5625 * b2 * b2;
+          else if (b2 < 2 / 2.75) { b2 -= 1.5 / 2.75; h = 7.5625 * b2 * b2 + 0.75; }
+          else if (b2 < 2.5 / 2.75) { b2 -= 2.25 / 2.75; h = 7.5625 * b2 * b2 + 0.9375; }
+          else { b2 -= 2.625 / 2.75; h = 7.5625 * b2 * b2 + 0.984375; }
+          Y += (1 - h) * 2.4 * (0.3 + 0.7 * am); if (Y > 1.05) bl = 3;
+        }
+      }
       if (L.pulse !== 1) { X *= L.pulse; Y *= L.pulse; }
       if (L.fold) {
         const th = L.thr, q = 4 * th;
@@ -1519,6 +1690,17 @@ var Shapes = (function () {
   def('Infinity', 'Basics', function () { curve(function (t) { return [Math.sin(t), Math.sin(2 * t) * 0.5]; }, 200); });
 
   /* solids */
+  /* Tesseract: the 4D cube, turned a little in the XW and YW planes and seen in perspective from the fourth dimension */
+  def('Tesseract', 'Solids', function () {
+    var ax = 0.35, ay = 0.25;
+    function c4(v) {
+      var x = v & 1 ? 1 : -1, y = v & 2 ? 1 : -1, z = v & 4 ? 1 : -1, w = v & 8 ? 1 : -1;
+      var x2 = x * Math.cos(ax) - w * Math.sin(ax), w2 = x * Math.sin(ax) + w * Math.cos(ax);
+      var y2 = y * Math.cos(ay) - w2 * Math.sin(ay), w3 = y * Math.sin(ay) + w2 * Math.cos(ay), k = 1.2 / (2.6 - w3);
+      return [x2 * k, y2 * k, z * k];
+    }
+    for (var v = 0; v < 16; v++) for (var d = 0; d < 4; d++) if (!(v & (1 << d))) line(c4(v), c4(v | (1 << d)));
+  }, -0.5, 0.3);
   def('Tetrahedron', 'Solids', function () { solid([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]]); }, -0.4, 0.3);
   def('Cube', 'Solids', function () { solid(perms(1, 1, 1)); }, -0.6, 0.35);
   def('Octahedron', 'Solids', function () { solid(perms(1, 0, 0)); }, -0.5, 0.3);
@@ -1603,6 +1785,31 @@ var Shapes = (function () {
       box([s * 0.1, -0.92, 0.05], 0.07, 0.05, 0.2);
     });
   }, -0.5, 0.12);
+  /* Wire head: a human head as a fine grid of rings and meridians, like a scanned wireframe: brow, eye sockets, nose,
+     cheekbones, lips, chin and jaw are pressed into an egg-shaped skull, with ears and a neck */
+  def('Wire head', 'Figures and creatures', function () {
+    function g(d) { return Math.exp(-d * d); }
+    function sm(x) { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }
+    /* the skull and jaw as half-width, front depth and back depth at each height, then the face pressed into the front */
+    function hp(y, lon) {
+      var cap = y > 0.35 ? Math.sqrt(Math.max(0, 1 - Math.pow((y - 0.35) / 0.62, 2))) : 1, jw = sm((-0.05 - y) / 0.8);
+      var bot = y < -0.78 ? Math.sqrt(Math.max(0, 1 - Math.pow((-0.78 - y) / 0.14, 2))) : 1;
+      var W = (0.6 - 0.2 * jw) * cap * bot, F = (0.62 - 0.06 * jw) * cap * bot, B = (0.8 - 0.55 * sm((-0.05 - y) / 0.55)) * cap * bot;
+      var sn = Math.sin(lon), cs = Math.cos(lon), x = W * sn, z = (cs > 0 ? F : B) * cs;
+      var fr = cs > 0 ? cs * cs : 0, ax = Math.abs(x);
+      var np = sm((0.18 - y) / 0.4), nose = (0.03 + 0.17 * np) * (y > -0.27 ? 1 : g((y + 0.27) / 0.04)) * g(x / (0.06 + 0.07 * np));
+      var face = nose - 0.08 * g((ax - 0.23) / 0.11) * g((y - 0.11) / 0.07) + 0.035 * g(ax / 0.4) * g((y - 0.24) / 0.05)
+        + 0.05 * g((ax - 0.34) / 0.1) * g((y + 0.04) / 0.08) + 0.045 * g(x / 0.16) * g((y + 0.37) / 0.035)
+        + 0.04 * g(x / 0.14) * g((y + 0.47) / 0.035) - 0.03 * g(x / 0.17) * g((y + 0.42) / 0.015) + 0.05 * g(x / 0.15) * g((y + 0.68) / 0.08);
+      return [x, y, z + face * fr];
+    }
+    var secs = [], NR = 32, NM = 44, r, k;
+    for (r = 0; r <= NR; r++) { var y = -0.9 + 1.85 * r / NR, ring = []; for (k = 0; k < NM; k++) ring.push(hp(y, k / NM * TAU)); secs.push(ring); }
+    loft(secs, true);
+    var neck = []; for (r = 0; r < 4; r++) { var yy = -0.55 - r * 0.17, rg = []; for (k = 0; k < NM / 2; k++) { var t = k / (NM / 2) * TAU; rg.push([0.25 * Math.sin(t), yy, -0.1 + 0.27 * Math.cos(t)]); } neck.push(rg); }
+    loft(neck, true);
+    [-1, 1].forEach(function (sd) { loop([sd * 0.6, 0.06, -0.08], Z, Y, 0.11, 0.19, 14); loop([sd * 0.62, 0.05, -0.07], Z, Y, 0.055, 0.1, 10); });
+  }, -0.55, 0.12);
   def('Snake', 'Figures and creatures', function () {
     var pts = [], rad = [];
     for (var i = 0; i <= 44; i++) {
@@ -1787,6 +1994,16 @@ var Shapes = (function () {
     for (var k = 0; k < 3; k++) { var a = k * TAU / 3 + 0.5, c = Math.cos(a), s = Math.sin(a); poly([[0.3, -0.55], [0.78, -0.95], [0.72, -0.5], [0.33, -0.05]].map(function (q) { return [q[0] * c, q[1], q[0] * s]; })); }
     loop([0, 0.28, 0.325], X, Y, 0.09, 0.09, 10); loop([0, 0, 0.34], X, Y, 0.09, 0.09, 10); loop([0, 0.5, 0], X, Z, 0.27, 0.27, 12);
   }, -0.4, 0.15);
+  /* an original fighter: long nose, cranked delta wings, two canted fins, a bubble canopy and twin engines */
+  def('Delta fighter', 'Vehicles and sci-fi', function () {
+    lathe([[0.01, 1], [0.07, 0.8], [0.12, 0.5], [0.14, 0.1], [0.15, -0.4], [0.13, -0.7]], 10);
+    poly([[0.12, 0, 0.35], [0.95, 0, -0.45], [0.95, 0, -0.62], [0.14, 0, -0.55]]);
+    poly([[-0.12, 0, 0.35], [-0.95, 0, -0.45], [-0.95, 0, -0.62], [-0.14, 0, -0.55]]);
+    poly([[0.1, 0.08, -0.3], [0.3, 0.48, -0.62], [0.32, 0.48, -0.76], [0.12, 0.08, -0.7]]);
+    poly([[-0.1, 0.08, -0.3], [-0.3, 0.48, -0.62], [-0.32, 0.48, -0.76], [-0.12, 0.08, -0.7]]);
+    ell([0, 0.11, 0.42], 0.07, 0.07, 0.2);
+    tube([0.09, -0.05, -0.5], [0.09, -0.05, -0.8], 0.07, 0.06, 8); tube([-0.09, -0.05, -0.5], [-0.09, -0.05, -0.8], 0.07, 0.06, 8);
+  }, -0.7, 0.4);
   def('Ray gun', 'Vehicles and sci-fi', function () {
     sweep([[0, 0, -0.5], [0, 0, -0.3], [0, 0, 0], [0, 0, 0.25], [0, 0, 0.45], [0, 0, 0.75], [0, 0, 0.8]], [0.08, 0.2, 0.24, 0.14, 0.09, 0.07, 0.02], 10);
     loop([0, 0, 0.5], X, Y, 0.2, 0.2, 14); loop([0, 0, 0.6], X, Y, 0.16, 0.16, 12); loop([0, 0, 0.7], X, Y, 0.12, 0.12, 10);
@@ -5562,6 +5779,396 @@ vec2 point(float t) {
 }
 ` }
   ] },
+  { cat: 'Fractals, attractors and warps', items: [
+    { name: 'Fractal generator', desc: 'Recursive geometry: every line is replaced by a smaller copy of the same bent line, level after level, and the bend slowly changes so the fractal morphs.', code: `// Fractal generator: each segment is replaced by four smaller ones, bent by the angle, for as many levels as Depth.
+// At 60 degrees it is the Koch snowflake; other angles give spikes, squares and lace. Sides closes it into a ring.
+slider depth(1, 6, 4);
+slider angle(10, 88, 60);      // the bend, in degrees
+slider morph(0, 30, 6);        // how far the bend swings, in degrees
+slider rate(0, 2, 0.25);       // swings per beat
+slider sides(1, 6, 3);
+slider spin(-1, 1, 0.05);      // turns per beat
+float a = 1;
+float n = 3;
+void frame() { a = (angle + morph * sin(TAU * beat * rate / 4)) * PI / 180; n = floor(sides + 0.5); copies = n; }
+vec2 point(float t) {
+  float s = t / TAU;
+  float l = 1 / (2 + 2 * cos(a));
+  vec2 pos = vec2(0, 0);
+  float ang = 0;
+  float sc = 1;
+  for (int i = 0; i < 6; i++) {
+    if (i < floor(depth + 0.5)) {
+      float d = min(3, floor(s * 4));
+      s = s * 4 - d;
+      vec2 st = vec2(0, 0);
+      float da = 0;
+      if (d > 0.5) { st = vec2(l, 0); da = a; }
+      if (d > 1.5) { st = vec2(l + l * cos(a), l * sin(a)); da = 0 - a; }
+      if (d > 2.5) { st = vec2(1 - l, 0); da = 0; }
+      pos = pos + rot(st, ang) * sc;
+      ang = ang + da;
+      sc = sc * l;
+    }
+  }
+  pos = pos + rot(vec2(sc * s, 0), ang);
+  if (n < 1.5) { return vec2(pos.x * 1.8 - 0.9, pos.y * 1.8 - 0.3); }
+  /* a ring of n sides, each side one fractal edge, bending outward */
+  float k = copy;
+  float r = 0.5 / sin(PI / n);
+  float c0 = PI / 2 - k * TAU / n;
+  float c1 = PI / 2 - (k + 1) * TAU / n;
+  vec2 v0 = vec2(r * cos(c0), r * sin(c0));
+  vec2 e = vec2(r * cos(c1), r * sin(c1)) - v0;
+  vec2 q = v0 + e * pos.x + vec2(e.y, 0 - e.x) * pos.y;
+  return rot(q, TAU * beat * spin / 4) * (1.3 / (r + 0.3));
+}
+` },
+    { name: 'Attractor', desc: 'Strange attractors traced live: Lorenz, Rossler, Aizawa, Thomas and Halvorsen. The trail flows along the attractor as it is drawn.', code: `// Attractor: a strange attractor, solved step by step as the beam draws it. The start of the trail flows along the
+// attractor over time, so the whole shape slides and shimmers. Kind: 0 Lorenz, 1 Rossler, 2 Aizawa, 3 Thomas, 4 Halvorsen.
+slider kind(0, 4, 0);
+slider length(0.2, 1, 0.7);    // how much of the attractor is drawn
+slider flow(0, 4, 1);          // how fast the trail flows along it
+slider size(0.3, 1.5, 0.9);
+float hx = 0.1; float hy = 0; float hz = 0;     // the start of the trail, moving along the attractor
+float x = 0; float y = 0; float z = 0;
+float K = 0;
+vec3 step3(vec3 p, float h) {
+  vec3 d = vec3(0, 0, 0);
+  if (K < 0.5) { d = vec3(10 * (p.y - p.x), p.x * (28 - p.z) - p.y, p.x * p.y - 8 / 3 * p.z); }
+  else if (K < 1.5) { d = vec3(0 - p.y - p.z, p.x + 0.2 * p.y, 0.2 + p.z * (p.x - 5.7)); }
+  else if (K < 2.5) { d = vec3((p.z - 0.7) * p.x - 3.5 * p.y, 3.5 * p.x + (p.z - 0.7) * p.y, 0.6 + 0.95 * p.z - p.z * p.z * p.z / 3 - (p.x * p.x + p.y * p.y) * (1 + 0.25 * p.z) + 0.1 * p.z * p.x * p.x * p.x); }
+  else if (K < 3.5) { d = vec3(sin(p.y) - 0.19 * p.x, sin(p.z) - 0.19 * p.y, sin(p.x) - 0.19 * p.z); }
+  else { d = vec3(0 - 1.89 * p.x - 4 * p.y - 4 * p.z - p.y * p.y, 0 - 1.89 * p.y - 4 * p.z - 4 * p.x - p.z * p.z, 0 - 1.89 * p.z - 4 * p.x - 4 * p.y - p.x * p.x); }
+  return p + d * h;
+}
+float hstep() { if (K < 0.5) return 0.006; if (K < 1.5) return 0.03; if (K < 2.5) return 0.012; if (K < 3.5) return 0.1; return 0.005; }
+vec3 view(vec3 p) {
+  if (K < 0.5) return vec3(p.x / 24, (p.z - 25) / 24, p.y / 24);
+  if (K < 1.5) return vec3(p.x / 13, p.y / 13, (p.z - 4) / 13);
+  if (K < 2.5) return vec3(p.x / 1.6, (p.z - 0.6) / 1.6, p.y / 1.6);
+  if (K < 3.5) return vec3(p.x / 4.5, p.y / 4.5, p.z / 4.5);
+  return vec3(p.x / 11 + 0.35, p.y / 11 + 0.35, p.z / 11 + 0.35);
+}
+void frame() {
+  float k2 = floor(kind + 0.5);
+  if (k2 != K) { K = k2; hx = 0.1; hy = 0; hz = 0; if (K > 0.5 && K < 2.5) { hx = 0.1; hy = 0.1; hz = 0.1; } if (K > 3.5) { hx = -1.48; hy = -1.51; hz = 2.04; } }
+  vec3 p = vec3(hx, hy, hz);
+  float m = floor(flow * dt * 60 + 0.5);
+  for (int i = 0; i < 240; i++) { if (i < m) { p = step3(p, hstep()); } }
+  if (abs(p.x) + abs(p.y) + abs(p.z) > 500) { p = vec3(0.1, 0.1, 0.1); }
+  hx = p.x; hy = p.y; hz = p.z;
+}
+vec3 point(float t) {
+  if (t < 0.000001) { x = hx; y = hy; z = hz; }
+  vec3 p = vec3(x, y, z);
+  float m = floor(length * 6 + 0.5);
+  for (int i = 0; i < 6; i++) { if (i < m) { p = step3(p, hstep()); } }
+  x = p.x; y = p.y; z = p.z;
+  return view(p) * size;
+}
+` },
+    { name: 'Dimensional fold', obj: 'Flower of life', desc: 'Folds the layer\'s flat object along creases into 3D, like paper being folded and unfolded. Use it on any shape or stack it on a script.', code: `// Dimensional fold: folds the layer's own object along a vertical and a horizontal crease into 3D, and unfolds it again.
+// Turn the layer (Rotate X and Y) to see the depth. Works on any shape, or stacked on top of a script.
+slider fold(0, 1, 0.8);        // how far it folds: 1 is a right angle
+slider rate(0, 2, 0.25);       // folds per beat
+slider creases(1, 4, 2);       // 1 folds left and right only, 2 also top and bottom, 3 and 4 add diagonal creases
+slider bulge(0, 1, 0.3);       // curves the folded parts like a shell
+float a = 0;
+void frame() { a = fold * (0.5 - 0.5 * cos(TAU * beat * rate / 4)) * PI / 2; }
+vec3 warp(vec3 p, float u) {
+  vec3 q = p;
+  if (q.x > 0) { q = vec3(q.x * cos(a), q.y, q.z - q.x * sin(a)); }
+  else { q = vec3(q.x * cos(a), q.y, q.z + q.x * sin(a)); }
+  if (creases > 1.5) {
+    float b = a * 0.8;
+    if (q.y > 0) { q = vec3(q.x, q.y * cos(b), q.z - q.y * sin(b)); }
+  }
+  if (creases > 2.5) { float d = (q.x + q.y) * 0.7071; if (d > 0.3) { q = q + vec3(0, 0, 0 - (d - 0.3) * sin(a) * 0.8); } }
+  if (creases > 3.5) { float e = (q.y - q.x) * 0.7071; if (e > 0.3) { q = q + vec3(0, 0, 0 - (e - 0.3) * sin(a) * 0.8); } }
+  q.z = q.z - bulge * sin(a) * (q.x * q.x + q.y * q.y) * 0.5;
+  return q;
+}
+` },
+    { name: 'Quantum drift', obj: 'Rose', desc: 'Every point wanders on its own smooth random path, then the whole object snaps back into place on the beat, like a wave collapsing.', code: `// Quantum drift: each point of the layer's object drifts on its own smooth random path. On every Collapse the drift
+// drops to nothing and builds up again. Amount sets how far points stray; Grain sets how many neighbours move together.
+slider amount(0, 0.6, 0.15);
+slider rate(0, 4, 0.8);        // how fast the paths wander
+slider grain(4, 400, 60);      // more grain: neighbouring points move more independently
+slider collapse(0, 8, 1);      // beats between collapses, 0 for none
+slider depth(0, 1, 0.5);       // share of the drift that goes into depth
+float g = 1;
+void frame() { g = 1; if (collapse > 0.05) { float f = fract(beat / collapse); g = smoothstep(0, 0.6, f); } }
+vec3 warp(vec3 p, float u) {
+  float s = u * grain;
+  float w = time * rate;
+  float dx = noise(s + w * 1.3) * 2 - 1;
+  float dy = noise(s + 37.1 + w * 1.1) * 2 - 1;
+  float dz = noise(s + 91.7 + w * 0.9) * 2 - 1;
+  return p + vec3(dx, dy, dz * depth) * amount * g;
+}
+` },
+    { name: 'Harmonic resonator', obj: 'Circle', desc: 'Adds rings of harmonics to the object: it ripples outward with the 1st to 8th harmonics, which beat against each other as they move.', code: `// Harmonic resonator: the object swells and pinches along its outline with a stack of harmonics (1x, 2x, 3x ...),
+// each weaker than the last and moving at its own speed, so they beat against each other like a resonating string.
+slider amount(0, 0.5, 0.12);
+slider harmonics(1, 8, 5);
+slider base(1, 24, 6);         // waves round the outline for the first harmonic
+slider drift(-2, 2, 0.3);      // how fast the harmonics travel
+slider depth(0, 1, 0.4);       // some of the resonance goes into depth
+vec3 warp(vec3 p, float u) {
+  float s = 0;
+  float zs = 0;
+  for (int k = 1; k < 9; k++) {
+    if (k < harmonics + 0.5) {
+      float ph = TAU * (base * k * u) + time * drift * k * 1.7;
+      s = s + sin(ph) / k;
+      zs = zs + cos(ph * 0.5) / k;
+    }
+  }
+  return vec3(p.x * (1 + amount * s), p.y * (1 + amount * s), p.z + depth * amount * zs);
+}
+` },
+    { name: 'Feedback tunnel', desc: 'Nested copies of a polygon, each smaller and turned, zooming toward you without end, like a camera pointed at its own screen.', code: `// Feedback tunnel: a polygon inside a polygon inside a polygon ... each copy smaller and turned a little, and the
+// whole stack zooms toward you for ever, like a camera filming its own screen.
+slider sides(3, 8, 4);
+slider copies_(4, 24, 14);     // nested copies
+slider twist(-1, 1, 0.12);     // turn from one copy to the next, in turns
+slider speed(-2, 2, 0.5);      // copies per beat toward you
+slider wobble(0, 0.4, 0.1);    // the centre drifts, so the tunnel bends
+float n = 14;
+float sd = 4;
+void frame() { n = floor(copies_ + 0.5); copies = n; sd = floor(sides + 0.5); }
+vec2 point(float t) {
+  float d = fract((copy + beat * speed) / n);
+  float sc = 0.02 * pow(1.6 / 0.02, d);
+  float k = floor(t / TAU * sd);
+  float f = t / TAU * sd - k;
+  float a0 = TAU * k / sd + PI / 2;
+  float a1 = TAU * (k + 1) / sd + PI / 2;
+  vec2 p = vec2(cos(a0), sin(a0)) * (1 - f) + vec2(cos(a1), sin(a1)) * f;
+  p = rot(p, TAU * twist * (n - d * n));
+  vec2 c = vec2(sin(time * 0.7 + d * 3), cos(time * 0.5 + d * 2)) * wobble * (1 - d);
+  if (d < 0.05 || sc > 1.5) { pen = 0; }
+  return p * sc + c;
+}
+` },
+    { name: 'Particle emitter', desc: 'An emitter sends a stream of particles along a wave path: sine, Lissajous, spiral or circle. They spread as they age and fade at the end.', code: `// Particle emitter: particles leave the emitter one after another and ride along a wave path, spreading as they go.
+// Path: 0 sine wave, 1 Lissajous, 2 spiral out, 3 circle.
+slider path(0, 3, 0);
+slider rate(0.05, 2, 0.4);     // how fast particles travel, in path lengths per beat
+slider spread(0, 0.5, 0.12);   // how far they scatter as they age
+slider waves(0.5, 6, 2);
+slider swing(0, 2, 0.5);       // the path itself sways
+void frame() { dotted = 1; }
+vec2 route(float a, float i) {
+  float P = floor(path + 0.5);
+  if (P < 0.5) return vec2(a * 2 - 1, 0.55 * sin(TAU * waves * a + time * swing * 2));
+  if (P < 1.5) return vec2(0.8 * sin(TAU * a * waves * 0.5 + time * swing), 0.8 * sin(TAU * a * waves * 0.75));
+  if (P < 2.5) return rot(vec2(a * 0.95, 0), TAU * waves * a + time * swing);
+  return rot(vec2(0.75, 0), TAU * a + time * swing);
+}
+vec2 point(float t) {
+  float i = floor(t / TAU * 2048);
+  float age = fract(beat * rate + hash(i * 1.37));
+  vec2 p = route(age, i);
+  vec2 jit = vec2(hash(i * 3.1) - 0.5, hash(i * 7.7) - 0.5) * spread * 2 * age;
+  if (age > 0.92 && hash(i * 9.3) < (age - 0.92) * 12) { pen = 0; }
+  return p + jit;
+}
+` },
+    { name: 'Fractal zoom', desc: 'Zooms for ever into a pattern that repeats inside itself: each polygon holds a smaller, turned copy at its centre and smaller ones at its corners.', code: `// Fractal zoom: a polygon with a smaller turned copy inside it, and small copies at its corners, repeating inside
+// one another. The camera keeps zooming in; because every level looks like the next, the zoom never ends.
+slider sides(3, 8, 6);
+slider levels(4, 16, 10);
+slider shrink(0.3, 0.8, 0.55);  // size of each level against the one before
+slider twist(-1, 1, 0.08);      // turn between levels, in turns
+slider speed(0, 2, 0.4);        // levels per beat
+slider corners(0, 1, 1);        // draw the small corner copies
+float n = 10;
+float sd = 6;
+void frame() { n = floor(levels + 0.5); copies = n * 2; sd = floor(sides + 0.5); }
+vec2 poly(float f) {
+  float k = floor(f * sd);
+  float g = f * sd - k;
+  float a0 = TAU * k / sd + PI / 2;
+  float a1 = TAU * (k + 1) / sd + PI / 2;
+  return vec2(cos(a0), sin(a0)) * (1 - g) + vec2(cos(a1), sin(a1)) * g;
+}
+vec2 point(float t) {
+  float lv = mod(copy, n);
+  float d = lv + fract(beat * speed);
+  float sc = 1.6 * pow(shrink, d - 1);
+  float ang = TAU * twist * d;
+  float f = t / TAU;
+  if (copy < n) {
+    if (sc > 2.5 || sc < 0.01) { pen = 0; }
+    return rot(poly(f), ang) * sc;
+  }
+  /* corner copies: one small polygon on each corner of the level */
+  if (corners < 0.5) { pen = 0; return vec2(0, 0); }
+  float c = floor(f * sd);
+  float g = f * sd - c;
+  float ac = TAU * c / sd + PI / 2;
+  vec2 cc = vec2(cos(ac), sin(ac));
+  vec2 q = cc + poly(g) * (1 - shrink) * 0.5;
+  if (sc > 2.5 || sc < 0.02) { pen = 0; }
+  return rot(q, ang) * sc;
+}
+` }
+  ] },
+  { cat: 'Flight and objects', items: [
+    { name: 'Trench flight', desc: 'Flying fast down a deep trench: wall frames and gratings rush past, fighters weave ahead, and lasers fire on the beat. Part chooses what this layer draws, so three layers can colour the scene.', code: `// Trench flight: flying down a deep trench between high walls. Frames and gratings rush past, two fighters weave
+// ahead and lasers fire on the beat. Part: 0 everything, 1 the trench, 2 fighters and lasers, 3 the cockpit.
+// Everything moves with the beat, so three layers running this with Part 1, 2 and 3 stay in step in three colours.
+slider part(0, 3, 0);
+slider speed(0.5, 6, 2.5);     // frames passed per beat
+slider frames(4, 18, 12);
+slider gratings(0, 1, 0.3);    // share of frames that carry a grating
+slider sway(0, 0.6, 0.25);
+slider fire(0, 1, 1);          // lasers on the beat
+float n = 12;
+float trip = 0;
+float cx = 0;
+float roll = 0;
+float P = 0;
+void frame() {
+  P = floor(part + 0.5); n = floor(frames + 0.5);
+  copies = P < 0.5 ? n + 5 : P < 1.5 ? n + 1 : P < 2.5 ? 3 : 1;
+  trip = beat * speed; cx = sway * sin(beat * 0.6); roll = sway * 0.25 * sin(beat * 0.6 + 1.2);
+}
+vec2 see(vec3 q) {
+  float z = max(0.1, q.z);
+  if (q.z < 0.1) { pen = 0; }
+  return rot(vec2((q.x - cx) / z, (q.y + 0.1) / z) * 0.9, roll);
+}
+/* a point on a polyline of corners, u from 0 to 1 */
+vec2 trench(float u) {
+  /* the four long edges: top left, floor left, floor right, top right; the pen lifts between them */
+  float k = floor(u * 4); float f = u * 4 - k; float x = k < 1.5 ? -1 : 1; float y = (k < 0.5 || k > 2.5) ? 0.7 : -0.7;
+  if (f < 0.04) { pen = 0; }
+  return see(vec3(x, y, 0.55 + f * 14));
+}
+vec2 rib(float u, float i) {
+  float z = (i + 1 - fract(trip)) * 14 / n;
+  float id = i + floor(trip);
+  float k = u * 3; vec3 q = vec3(-1, 0.7, z);
+  if (k < 1) { q = vec3(-1, 0.7 - k * 1.4, z); } else if (k < 2) { q = vec3(-1 + (k - 1) * 2, -0.7, z); } else { q = vec3(1, -0.7 + (k - 2) * 1.4, z); }
+  if (hash(id * 3.7) < gratings && u > 0.5) {
+    /* a grating across part of the trench: a box with two bars */
+    float g = (u - 0.5) * 2 * 4; float gk = floor(g); float gf = g - gk; float top = 0.2 + 0.4 * hash(id * 1.9);
+    float y0 = gk < 0.5 ? top : gk < 1.5 ? top - 0.35 : gk < 2.5 ? top - 0.7 : top;
+    q = vec3(-1 + gf * 2, y0, z);
+    if (gk > 2.5) { q = vec3(1 - gf * 2, top - 0.7 * gf, z); }
+    if (gf < 0.03 || z < 0.55) { pen = 0; }
+    return see(q);
+  }
+  if (z < 0.55) { pen = 0; }
+  return see(q);
+}
+vec2 fighter(float u, float i) {
+  /* an original delta fighter seen from behind: swept wings, a raised tail fin and twin engines */
+  float t2 = beat * 0.5 + i * 2.1;
+  vec3 c = vec3(0.45 * sin(t2 * 1.3) + cx * 0.5, 0.15 * sin(t2 * 1.7 + i), 3 + 1.2 * sin(t2 * 0.7) + i * 1.5);
+  float k = u * 9; float j = floor(k); float f = k - j; vec2 a = vec2(0, 0); vec2 b = vec2(0, 0);
+  if (j < 1) { a = vec2(-0.5, -0.05); b = vec2(0, 0.06); } else if (j < 2) { a = vec2(0, 0.06); b = vec2(0.5, -0.05); }
+  else if (j < 3) { a = vec2(0.5, -0.05); b = vec2(0.12, -0.08); } else if (j < 4) { a = vec2(0.12, -0.08); b = vec2(-0.12, -0.08); }
+  else if (j < 5) { a = vec2(-0.12, -0.08); b = vec2(-0.5, -0.05); } else if (j < 6) { a = vec2(0, 0.06); b = vec2(0, 0.3); }
+  else if (j < 7) { a = vec2(0, 0.3); b = vec2(-0.06, 0.04); } else if (j < 8) { a = rot(vec2(0.06, 0), f * TAU) + vec2(-0.12, -0.04); b = a; }
+  else { a = rot(vec2(0.06, 0), f * TAU) + vec2(0.12, -0.04); b = a; }
+  vec2 p = a + (b - a) * f;
+  if ((j > 6.5 && f < 0.05) || (j > 4.5 && j < 5.5 && f < 0.02)) { pen = 0; }
+  return see(c + vec3(p.x * 0.9, p.y * 0.9, 0));
+}
+vec2 laser(float u) {
+  float fb = fract(beat * 2);
+  if (fire < 0.5 || fb > 0.35) { pen = 0; return vec2(0, -1); }
+  float side = u < 0.5 ? -1 : 1; float f = fract(u * 2);
+  vec2 a = vec2(side * 0.85, -0.85);
+  vec2 b = see(vec3(0.45 * sin((beat * 0.5) * 1.3) + cx * 0.5, 0.15 * sin(beat * 0.85), 3 + 1.2 * sin(beat * 0.35)));
+  pen = 1;
+  float s = fb / 0.35;
+  if (f < 0.04 || f < s * 0.6) { pen = 0; }
+  return a + (b - a) * f;
+}
+vec2 cockpit(float u) {
+  float k = u * 6; float j = floor(k); float f = k - j; vec2 a = vec2(-0.9, -1); vec2 b = vec2(-0.5, -0.82);
+  if (j > 0.5) { a = vec2(-0.5, -0.82); b = vec2(0.5, -0.82); } if (j > 1.5) { a = vec2(0.5, -0.82); b = vec2(0.9, -1); }
+  if (j > 2.5) { a = vec2(-0.18, -0.82); b = vec2(-0.1, -0.72); } if (j > 3.5) { a = vec2(-0.1, -0.72); b = vec2(0.1, -0.72); } if (j > 4.5) { a = vec2(0.1, -0.72); b = vec2(0.18, -0.82); }
+  if (j > 2.5 && j < 3.5 && f < 0.05) { pen = 0; }
+  return a + (b - a) * f;
+}
+vec2 point(float t) {
+  float u = t / TAU;
+  if (P < 0.5) {
+    if (copy < 0.5) return trench(u);
+    if (copy < n + 0.5) return rib(u, copy - 1);
+    if (copy < n + 2.5) return fighter(u, copy - n - 1);
+    if (copy < n + 3.5) return laser(u);
+    return cockpit(u);
+  }
+  if (P < 1.5) { if (copy < 0.5) return trench(u); return rib(u, copy - 1); }
+  if (P < 2.5) { if (copy < 1.5) return fighter(u, copy); return laser(u); }
+  return cockpit(u);
+}
+` },
+    { name: 'Tesseract', desc: 'A four-dimensional cube turning through the fourth dimension: the inner cube swells out through the outer one and turns inside out.', code: `// Tesseract: the 4D cube. Its 16 corners and 32 edges turn in the XW and YW planes and are seen in perspective
+// from the fourth dimension, so the inner cube grows out through the outer one, again and again.
+slider speedXW(-1, 1, 0.25);   // turns per beat in the XW plane
+slider speedYW(-1, 1, 0.1);
+slider distance(1.5, 5, 2.6);  // how far the eye sits along W: closer is more distorted
+slider size(0.2, 1, 0.5);
+float axw = 0; float ayw = 0;
+void frame() { copies = 32; axw = TAU * beat * speedXW / 4; ayw = TAU * beat * speedYW / 4; }
+float bit(float m, float i) { return mod(floor(m / pow(2, i)), 2); }
+vec3 corner(float v) {
+  float x = bit(v, 0) * 2 - 1; float y = bit(v, 1) * 2 - 1; float z = bit(v, 2) * 2 - 1; float w = bit(v, 3) * 2 - 1;
+  float x2 = x * cos(axw) - w * sin(axw); float w2 = x * sin(axw) + w * cos(axw);
+  float y2 = y * cos(ayw) - w2 * sin(ayw); float w3 = y * sin(ayw) + w2 * cos(ayw);
+  float k = 1 / (distance - w3);
+  return vec3(x2, y2, z) * k * size * 2;
+}
+vec3 point(float t) {
+  float e = copy;
+  float d = floor(e / 8); float j = mod(e, 8);
+  float p2 = pow(2, d);
+  float lo = mod(j, p2); float hi = floor(j / p2);
+  float v = hi * p2 * 2 + lo;
+  vec3 a = corner(v); vec3 b = corner(v + p2);
+  return a + (b - a) * (t / TAU);
+}
+` },
+    { name: 'Cube unfolding', desc: 'A cube opens out in 3D into a flat cross of six squares, then folds itself shut again.', code: `// Cube unfolding: the four sides fall open on their hinges and the lid swings down with the last side, so the cube
+// lies flat as a cross of six squares, then folds shut again. Turn the layer to watch it in 3D.
+slider seconds(1, 16, 6);      // one full open and close
+slider hold(0, 0.6, 0.2);      // time resting closed and open
+slider open(0, 1, 0);          // with Auto at 0, sets how far it is open
+slider auto(0, 1, 1);
+slider size(0.2, 0.9, 0.4);
+float a = 0;
+float kopen = 0;
+void frame() {
+  copies = 6;
+  float k = open;
+  if (auto > 0.5) { float s = tri(time / seconds); k = smoothstep(hold * 0.5, 1 - hold * 0.5, s); }
+  kopen = k; a = (1 - k) * PI / 2;
+}
+vec3 point(float t) {
+  float q = t / TAU * 4; float g = floor(q); float f = q - g;
+  vec2 sv = vec2(-0.5 + f, 0);
+  if (g > 0.5) { sv = vec2(0.5, f); } if (g > 1.5) { sv = vec2(0.5 - f, 1); } if (g > 2.5) { sv = vec2(-0.5, 1 - f); }
+  float s = sv.x; float v = sv.y;
+  float c = cos(a); float sn = sin(a);
+  vec3 p = vec3(s, v - 0.5, 0);
+  if (copy > 0.5 && copy < 1.5) { p = vec3(s, 0.5 + v * c, 0 - v * sn); }
+  if (copy > 1.5 && copy < 2.5) { p = vec3(s, -0.5 - v * c, 0 - v * sn); }
+  if (copy > 2.5 && copy < 3.5) { p = vec3(-0.5 - v * c, s, 0 - v * sn); }
+  if (copy > 3.5 && copy < 4.5) { p = vec3(0.5 + v * c, s, 0 - v * sn); }
+  if (copy > 4.5) { vec3 e = vec3(s, -0.5 - c, 0 - sn); p = e + vec3(0, 0 - cos(2 * a), 0 - sin(2 * a)) * v; }
+  /* keep it centred: the closed cube's middle, or the middle of the flat cross */
+  return (p - vec3(0, -0.5 * kopen, -0.5 * (1 - kopen))) * size * 1.1;
+}
+` }
+  ] },
   { cat: 'Fly-through', items: [
     { name: 'Fly-through', obj: 'Torus (mesh)', desc: 'Copies of any object or mesh come out of the distance one after another, tumbling, growing in at the back and dissolving at the front. Choose the object, or stack it on your own script.', code: `// Fly-through: copies of the layer's own object come out of the distance one after another, tumbling as they come.
 // New copies grow in at the back and dissolve at the front. Works on any object or mesh: choose one for the layer,
@@ -6113,7 +6720,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     LP(99, 'pitch.time', 'Pitch time', 0.001, 2, 0.08, { unit: ' s', dec: 3, pow: 3, short: 'P time' });
     for (var s = 0; s < 8; s++) {
       var o = 20 + s * 5, fid = 'fx' + (s + 1) + '.';
-      LP(o, fid + 'type', 'FX' + (s + 1) + ' type', 0, 27, 0, { disc: 1, dec: 0, fxslot: s });
+      LP(o, fid + 'type', 'FX' + (s + 1) + ' type', 0, 30, 0, { disc: 1, dec: 0, fxslot: s });
       LP(o + 1, fid + 'on', 'FX' + (s + 1) + ' on', 0, 1, 1, { bool: 1 });
       for (var q = 0; q < 3; q++) LP(o + 2 + q, fid + 'p' + (q + 1), 'FX' + (s + 1) + ' P' + (q + 1), 0, 1, 0.5, { fx: 1, fxslot: s, fxp: q });
       LP(81 + s, fid + 'speed', 'FX' + (s + 1) + ' speed', 0, 1, 0, { fxspeed: 1, fxslot: s });
@@ -6124,9 +6731,14 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
   var pctf = function (v) { return Math.round(v * 100) + '%'; };
   /* tempo-synced lengths, as fractions and multiples of one bar */
   var SYNC = ['1/32', '1/16', '1/8', '1/4', '1/2', '1 bar', '2 bars', '4 bars', '8 bars', '16 bars', '32 bars'];
+  var DUPLAY = ['Formation', 'Row', 'Column', 'Ring', 'Diagonal (3D)', 'Nested'];
+  var DUPZ = ['Off', 'Random', 'Wave', 'Ripple from centre', 'Alternate', 'Breathe together', 'One by one', 'Bounce'];
+  var GPMOVES = ['Typed squares', 'Random squares', 'Knight moves', 'Diagonal', 'Horizontal (row by row)', 'Vertical (column by column)', 'Vanish and reappear', 'Around the edge'];
+  var CINE = ['Off left, back in right', 'Off right, back in left', 'Off the top, back in below', 'Laser etch', 'Code rain', 'Scanline reveal', 'Glitch slices', 'Hyperspace streaks', 'Iris reveal', 'Film flicker', 'Camera shake', 'Drop and bounce'];
   var FX = [
     { name: 'None', p: [] },
-    { name: 'Duplicate', p: [['Count', function (v) { return String(1 + Math.round(v * 7)); }], ['Offset', function (v) { return (v * 0.6).toFixed(2); }], ['Spread', function (v) { return (0.3 + 0.7 * v).toFixed(2); }]] },
+    { name: 'Duplicate', p: [['Count', function (v) { return String(1 + Math.round(v * 15)); }, 1 / 15], ['Layout', function (v) { return DUPLAY[Math.min(5, Math.floor(v * 6))]; }, 0],
+      ['Spacing', function (v) { return Math.round((0.3 + 0.7 * v) * 100) + '%'; }, 0.7], ['Z motion', function (v) { return DUPZ[Math.min(7, Math.floor(v * 8))]; }, 0]] },
     { name: 'Wavefolder', p: [['Drive', function (v) { return (1 + v * 7).toFixed(1); }], ['Fold', function (v) { return (0.2 + 0.8 * v).toFixed(2); }], ['Mix', pctf]] },
     { name: 'Spin', p: [['Speed', function (v) { return ((v * 2 - 1) * 2).toFixed(2) + ' Hz'; }, 0.5], ['Axis', function (v) { return 'XYZ'[Math.min(2, Math.floor(v * 3))]; }]] },
     { name: 'Wobble', p: [['Amount', pctf], ['Rate', function (v) { return (v * 8).toFixed(1) + ' Hz'; }], ['Waves', function (v) { return String(1 + Math.round(v * 11)); }], ['Depth (Z)', function (v) { return ((v * 2 - 1) * 0.4).toFixed(2); }, 0.5]] },
@@ -6150,15 +6762,22 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     { name: 'Shear', p: [['Lean X', function (v) { return ((v * 2 - 1) * 1.5).toFixed(2); }, 0.5], ['Lean Y', function (v) { return ((v * 2 - 1) * 1.5).toFixed(2); }, 0.5], ['Lean Z', function (v) { return ((v * 2 - 1) * 1.5).toFixed(2); }, 0.5]] },
     { name: 'Stretch', p: [['Amount', pctf], ['Elasticity', pctf], ['Length', function (v) { return '+' + Math.round(v * 300) + '%'; }], ['Axis', function (v) { return 'XYZ'[Math.min(2, Math.floor(v * 3))]; }]] },
     { name: 'Zoom', p: [['Speed', function (v) { var r = (v * 2 - 1); return Math.abs(r) < 0.005 ? 'Still' : (r > 0 ? 'In ' : 'Out ') + Math.abs(r).toFixed(2) + ' per beat'; }], ['Objects', function (v) { return String(2 + Math.round(v * 10)); }], ['Snake', pctf], ['Waves', function (v) { return (0.5 + v * 3.5).toFixed(1); }]] },
-    { name: 'Grid position', p: [['Moves', function (v) { return v < 1 / 3 ? 'Typed squares' : v < 2 / 3 ? 'Random squares' : 'Knight moves'; }], ['Move every', function (v) { return SYNC[Math.round(v * 10)]; }], ['Glide', function (v) { return v < 0.01 ? 'Jump' : Math.round(v * 100) + '% of the move'; }], ['Size', function (v) { return v < 0.005 ? 'One square' : Math.round((0.125 * (1 + 7 * v)) * 100) + '% of the board'; }]] },
+    { name: 'Grid position', p: [['Moves', function (v) { return GPMOVES[Math.min(7, Math.floor(v * 8))]; }], ['Move every', function (v) { return SYNC[Math.round(v * 10)]; }], ['Glide', function (v) { return v < 0.01 ? 'Jump' : Math.round(v * 100) + '% of the move'; }], ['Size', function (v) { return v < 0.005 ? 'One square' : Math.round((0.125 * (1 + 7 * v)) * 100) + '% of the board'; }]] },
     { name: 'Spin zoom', p: [['Speed', function (v) { var r = (v * 2 - 1); return Math.abs(r) < 0.005 ? 'Still' : (r > 0 ? 'In ' : 'Out ') + Math.abs(r).toFixed(2) + ' per beat'; }], ['Objects', function (v) { return String(2 + Math.round(v * 10)); }], ['Turns', function (v) { return ((v * 2 - 1) * 2).toFixed(2) + ' per flight'; }, 0.5], ['Axis', function (v) { return 'XYZ'[Math.min(2, Math.floor(v * 3))]; }]] },
     { name: 'Mask', p: [['Masks', function (v) { return ['The layer below', 'Layer 1', 'Layer 2', 'Layer 3', 'Layer 4', 'Every other layer'][Math.min(5, Math.max(0, Math.round(v * 5)))]; }], ['Keep', function (v) { return v < 0.5 ? 'Inside' : 'Outside'; }], ['Hidden parts', function (v) { return v < 0.5 ? 'Hidden' : 'Onto the edge'; }], ['Mask itself', function (v) { return v >= 0.5 ? 'Shown' : 'Not drawn'; }]] },
     { name: 'Fly-through', p: [['Speed', function (v) { var r = (v * 2 - 1); return Math.abs(r) < 0.005 ? 'Still' : (r > 0 ? 'Toward you ' : 'Away ') + Math.abs(r).toFixed(2) + ' per beat'; }], ['Copies', function (v) { return String(2 + Math.round(v * 10)); }], ['Tumble', function (v) { return ((v * 2 - 1) * 2).toFixed(2) + ' turns per flight'; }, 0.5], ['Fade at front', function (v) { return v < 0.01 ? 'None' : Math.round(v * 100) + '%'; }]] }
+    ,{ name: 'Explode', p: [['Pattern', function (v) { return ['Radial', 'Square', 'Random', 'Spiral'][Math.min(3, Math.floor(v * 4))]; }, 0],
+      ['Distance', function (v) { return v >= 0.995 ? 'Off screen' : (v * 2.5).toFixed(2); }, 0.5],
+      ['Cycle', function (v) { var k = Math.round(v * 11); return k ? SYNC[k - 1] : 'Held apart'; }, 0.64], ['Tumble', function (v) { return (v * 2).toFixed(2) + ' turns'; }, 0.25]] },
+    { name: 'Cinematic', p: [['Move', function (v) { return CINE[Math.min(11, Math.floor(v * 12))]; }, 0], ['Cycle', function (v) { return SYNC[Math.round(v * 10)]; }, 0.6],
+      ['Amount', pctf, 0.7], ['Hold', function (v) { return Math.round(v * 80) + '% of the cycle'; }, 0.3]] },
+    { name: 'Polar warp', p: [['Amount', pctf, 1], ['Mode', function (v) { return ['Rows to rings', 'Rings to rows', 'Tunnel'][Math.min(2, Math.floor(v * 3))]; }, 0],
+      ['Twist', function (v) { return ((v * 2 - 1) * 2).toFixed(2) + ' turns'; }, 0.5], ['Spin', function (v) { var r = v * 2 - 1; return Math.abs(r) < 0.005 ? 'Still' : r.toFixed(2) + ' turns per beat'; }, 0.5]] }
   ];
   /* the four parameter addresses of effect slot s on the layer whose block starts at b */
   function fxAddr(b, s, q) { return q < 3 ? b + 22 + s * 5 + q : b + 89 + s; }
   /* one colour per effect, used for its automation lanes */
-  var FXHUE = [0, 28, 0, 200, 170, 320, 50, 280, 220, 95, 185, 340, 260, 15, 150, 65, 300, 120, 205, 35, 330, 80, 265, 160, 110, 300, 245, 140];
+  var FXHUE = [0, 28, 0, 200, 170, 320, 50, 280, 220, 95, 185, 340, 260, 15, 150, 65, 300, 120, 205, 35, 330, 80, 265, 160, 110, 300, 245, 140, 10, 55, 290];
   function toNorm(p, v) { return p.log ? Math.log(v / p.min) / Math.log(p.max / p.min) : p.pow ? Math.pow(Math.max(0, (v - p.min) / (p.max - p.min)), 1 / p.pow) : (v - p.min) / (p.max - p.min); }
   function fromNorm(p, n) { n = clamp(n, 0, 1); var v = p.log ? p.min * Math.pow(p.max / p.min, n) : p.min + (p.max - p.min) * (p.pow ? Math.pow(n, p.pow) : n); return p.dec === 0 ? Math.round(v) : v; }
   function fmt(p, v) { if (p.bool) return v >= 0.5 ? 'On' : 'Off'; if (p.pct) return pctf(v); return v.toFixed(p.dec) + p.unit; }
@@ -6779,7 +7398,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
         if (d) {
           var lib = Shapes.lib[d.shape]; if (lib && lib.d3) { p[b + 7] = Math.round(lib.ax * 57.3); p[b + 8] = Math.round(lib.ay * 57.3); }
           for (k in d.p || {}) { p[b + +k] = d.p[k]; if (+k >= 60 && +k <= 75) L.sv = true; }
-          (d.fx || []).forEach(function (f, s) { var o = b + 20 + s * 5; p[o] = f[0]; p[o + 1] = 1; p[o + 2] = f[1]; p[o + 3] = f[2]; p[o + 4] = f[3]; });
+          (d.fx || []).forEach(function (f, s) { var o = b + 20 + s * 5; p[o] = f[0]; p[o + 1] = 1; p[o + 2] = f[1]; p[o + 3] = f[2]; p[o + 4] = f[3]; if (f.length > 4) p[b + 89 + s] = f[4]; });
           L.notes = (d.notes || []).map(function (q) { return { t: q[0], d: q[1], n: q[2] }; });
           L.pins = (d.pins || []).map(function (q) { return { t: q[0], name: q[1], code: q[1] === 'Script off' ? '' : libCode(q[1]), vals: q[2] || {} }; });
         }
@@ -6798,6 +7417,19 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     var SG = 'Signal glyphs', LF = function (o) { return Object.assign({ on: true, shape: 0, bi: true, sync: true, hz: 1, div: 5, dests: [] }, o); };
     var GLOBE = { shape: 'Wire globe', p: { 0: 0.95, 1: 82.5, 3: 512, 14: 0.3, 16: 1 }, fx: [[3, 0.53, 0.5, 0], [3, 0.52, 0, 0]] };
     var MORE = [
+      ['Trench run', { group: 'Flight and objects', view: 'stack', g: { 1: 132, 3: 0.35 }, L: [{ shape: 'Script', lib: 'Trench flight', p: { 1: 55, 3: 2048, 13: 130, 60: 1 / 3 } }, { shape: 'Script', lib: 'Trench flight', p: { 0: 0.7, 1: 82.5, 3: 1024, 13: 200, 60: 2 / 3 } }, { shape: 'Script', lib: 'Trench flight', p: { 0: 0.6, 1: 110, 3: 256, 13: 345, 60: 1 } }] }],
+      ['Tesseract turning', { group: 'Flight and objects', view: 'solo', g: { 1: 100, 3: 0.5 }, L: [{ shape: 'Script', lib: 'Tesseract', p: { 1: 55, 3: 2048, 13: 185, 107: 20, 108: 30 }, fx: [[3, 0.56, 0.4, 0]] }] }],
+      ['Cube into a cross', { group: 'Flight and objects', view: 'solo', g: { 1: 96, 3: 0.5 }, L: [{ shape: 'Script', lib: 'Cube unfolding', p: { 1: 82.5, 3: 1024, 13: 140, 107: 35, 108: -30 } }] }],
+      ['Wire head', { group: 'Flight and objects', view: 'solo', g: { 1: 90, 3: 0.55 }, L: [{ shape: 'Wire head', p: { 1: 40, 3: 4096, 13: 0, 10: 1.25, 11: 1.25, 12: 1.25 }, fx: [[3, 0.54, 0.4, 0]] }] }],
+      ['Lorenz butterfly', { group: 'Fractals and attractors', view: 'solo', g: { 1: 100, 3: 0.6 }, L: [{ shape: 'Script', lib: 'Attractor', p: { 1: 40, 3: 2048, 13: 30, 108: 25 }, fx: [[3, 0.53, 0.4, 0]] }] }],
+      ['Snowflake morph', { group: 'Fractals and attractors', view: 'solo', g: { 1: 110, 3: 0.5 }, L: [{ shape: 'Script', lib: 'Fractal generator', p: { 1: 55, 3: 2048, 13: 195 } }] }],
+      ['Endless fractal zoom', { group: 'Fractals and attractors', view: 'solo', g: { 1: 104, 3: 0.55 }, L: [{ shape: 'Script', lib: 'Fractal zoom', p: { 1: 55, 3: 2048, 13: 280 } }] }],
+      ['Cube formation', { group: 'Duplicate and explode', view: 'solo', g: { 1: 120, 3: 0.5 }, L: [{ shape: 'Cube', p: { 1: 220, 3: 256, 13: 160, 107: 20, 108: 30 }, fx: [[1, 8 / 15, 0, 0.75, 3.5 / 8]] }] }],
+      ['Sixteen hearts', { group: 'Duplicate and explode', view: 'solo', g: { 1: 124, 3: 0.5 }, L: [{ shape: 'Heart', p: { 1: 330, 3: 160, 13: 340 }, fx: [[1, 1, 0, 0.75, 6.5 / 8]] }] }],
+      ['Explode and return', { group: 'Duplicate and explode', view: 'solo', g: { 1: 118, 3: 0.45 }, L: [{ shape: 'Icosahedron', p: { 1: 55, 3: 1024, 13: 30 }, fx: [[28, 0.1, 0.6, 0.64, 0.25], [3, 0.55, 0.4, 0]] }] }],
+      ['Laser-etched title', { group: 'Cinematic', view: 'solo', g: { 1: 100, 3: 0.55 }, L: [{ shape: 'Text', text: TXT('VEKTUR SONIC', 'Vector', 0), p: { 1: 55, 3: 2048, 13: 10 }, fx: [[29, 3.5 / 12, 0.6, 0.7, 0.4]] }] }],
+      ['Code rain', { group: 'Cinematic', view: 'solo', g: { 1: 110, 3: 0.6 }, L: [{ shape: 'Text', text: TXT('VEKTUR', 'Vector', 0), p: { 1: 55, 3: 2048, 13: 125 }, fx: [[29, 4.5 / 12, 0.6, 0.9, 0.3]] }] }],
+      ['Polar tunnel', { group: 'Cinematic', view: 'solo', g: { 1: 112, 3: 0.55 }, L: [{ shape: 'Line grating', p: { 1: 55, 3: 2048, 13: 215 }, fx: [[30, 1, 0.9, 0.6, 0.7]] }] }],
       ['Iris on the beat', { group: 'Layer masks', view: 'stack', g: { 1: 118, 3: 0.4 }, L: [{ shape: 'Script', lib: 'Ridgelines', p: { 1: 55, 3: 2048, 13: 140 } }, { shape: 'Script', lib: 'Iris mask', p: { 0: 0.7, 1: 110, 3: 512, 13: 40, 60: 0.0, 61: 0.0, 62: 0.0, 63: 1.0, 64: 0.067, 65: 0.06, 66: 0.625, 67: 0.5 } }] }],
       ['Spotlight', { group: 'Layer masks', view: 'stack', g: { 1: 104, 3: 0.45 }, L: [{ shape: 'Flower of life', p: { 1: 82.5, 3: 2048, 10: 1.35, 11: 1.35, 12: 1.35, 13: 200 } }, { shape: 'Script', lib: 'Spotlight mask', p: { 0: 0.85, 1: 110, 3: 512, 13: 55, 60: 0.0, 61: 0.0, 62: 0.0, 63: 1.0, 64: 0.667, 65: 0.5, 66: 0.097 } }] }],
       ['Heart window', { group: 'Layer masks', view: 'stack', g: { 1: 96, 3: 0.45 }, L: [{ shape: 'Line grating', p: { 1: 55, 3: 2048, 10: 1.2, 11: 1.2, 12: 1.2, 13: 170 }, fx: [[3, 0.53, 0.66, 0]] }, { shape: 'Heart', p: { 0: 0.7, 1: 110, 3: 512, 7: 0, 8: 0, 13: 340, 89: 1 }, fx: [[26, 0, 0, 0], [11, 0.15, 0.25, 0]] }] }],
@@ -6936,11 +7568,11 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     return [
       { name: 'Init', group: 'Start', init: true, data: initData() },
       mk('Chladni Plate', { L: [{ shape: 'Rose', p: { 1: 108 }, fx: [[2, 0.35, 0.5, 1], [7, 0.2, 1, 0]] }, { shape: 'Lissajous 5:4', p: { 0: 0.5, 1: 162 }, fx: [[10, 0.3, 0.4, 0.6]] }], lanes: [[122, [[0, 0.1], [32, 0.7], [63, 0.1]]]] }),
-      mk('Sri Yantra', { L: [{ shape: 'Triangle', p: { 1: 96 }, fx: [[7, 0.7, 1, 0], [1, 0.45, 0, 0.55], [3, 0.53, 0.99, 0]] }, { shape: 'Circle', p: { 0: 0.4, 1: 144 }, fx: [[1, 0.6, 0, 0.5]] }] }),
+      mk('Sri Yantra', { L: [{ shape: 'Triangle', p: { 1: 96 }, fx: [[7, 0.7, 1, 0], [1, 3 / 15, 0.9, 0.55, 0], [3, 0.53, 0.99, 0]] }, { shape: 'Circle', p: { 0: 0.4, 1: 144 }, fx: [[1, 4 / 15, 0.9, 0.5, 0]] }] }),
       mk('Standing Wave', { L: [{ shape: 'Line', p: { 1: 60 }, fx: [[4, 0.6, 0.1, 0.5]] }], view: 'solo', lanes: [[124, [[0, 0.1], [16, 0.3], [32, 0.5], [48, 0.8]], 'hold']] }),
-      mk('Water Bowl', { L: [{ shape: 'Circle', p: { 1: 72 }, fx: [[4, 0.25, 0.05, 0.6], [1, 0.7, 0, 0.6], [10, 0.3, 0.3, 0.55]] }], view: 'solo', lanes: [[122, [[0, 0], [32, 0.6], [63, 0]]]] }),
+      mk('Water Bowl', { L: [{ shape: 'Circle', p: { 1: 72 }, fx: [[4, 0.25, 0.05, 0.6], [1, 5 / 15, 0.9, 0.6, 0], [10, 0.3, 0.3, 0.55]] }], view: 'solo', lanes: [[122, [[0, 0], [32, 0.6], [63, 0]]]] }),
       mk('Lotus 432', { L: [{ shape: 'Rose', p: { 1: 108 }, fx: [[11, 0.2, 0.03, 0]] }, { shape: 'Rose', p: { 0: 0.5, 1: 216, 9: 22 } }, { shape: 'Circle', p: { 0: 0.5, 1: 54 } }], lanes: [[209, [[0, -180], [63, 180]], 'linear']] }),
-      mk('Solfeggio Star', { L: [{ shape: 'Star', p: { 1: 132 }, fx: [[7, 0.3, 0, 0], [3, 0.56, 0.99, 0], [1, 0.3, 0, 0.7]] }], view: 'solo', lanes: [[113, [[0, 0], [63, 360]], 'linear']] }),
+      mk('Solfeggio Star', { L: [{ shape: 'Star', p: { 1: 132 }, fx: [[7, 0.3, 0, 0], [3, 0.56, 0.99, 0], [1, 2 / 15, 0.9, 0.7, 0]] }], view: 'solo', lanes: [[113, [[0, 0], [63, 360]], 'linear']] }),
       mk('Torus Field', { L: [{ shape: 'Torus (mesh)', p: { 1: 55, 3: 2048 }, fx: [[3, 0.54, 0.5, 0], [3, 0.52, 0, 0]] }], view: 'solo' }),
       mk('Merkaba', { L: [{ shape: 'Tetrahedron', p: { 1: 110 }, fx: [[3, 0.56, 0.5, 0]] }, { shape: 'Tetrahedron', p: { 1: 110, 7: 180 }, fx: [[3, 0.44, 0.5, 0]] }] }),
       mk('Flower of Life', { L: [{ shape: 'Circle', p: Object.assign({ 1: 96, 4: 0.38 }, S3), fx: [[7, 0.4, 0, 0]] }, { shape: 'Circle', p: Object.assign({ 1: 96 }, S3) }, { shape: 'Circle', p: { 1: 48, 10: 0.9, 11: 0.9, 12: 0.9 } }] }),
@@ -7287,7 +7919,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     for (var s = 0; s < 8; s++) (function (s) {
       var o = b + 20 + s * 5, type = Math.round(gp(o));
       var sel = h('select', { id: 'fxsel' + s, 'aria-label': 'Effect in slot ' + (s + 1) }, FX.map(function (f, i) { return h('option', { value: i, selected: i === type, text: f.name }); }));
-      sel.addEventListener('change', function () { setParam(o, +sel.value); if (+sel.value === 26) { setParam(o + 2, 0); setParam(o + 3, 0); setParam(o + 4, 0); setParam(b + 89 + s, 1); } if (+sel.value === 27) { setParam(o + 2, 0.75); setParam(o + 3, 0.5); setParam(o + 4, 0.7); setParam(b + 89 + s, 0.6); } if (+sel.value === 24) { setParam(o + 2, 0.1); setParam(o + 3, 0.5); setParam(o + 4, 0.4); setParam(b + 89 + s, 0); } if (+sel.value === 25) { setParam(o + 2, 0.75); setParam(o + 3, 0.5); setParam(o + 4, 0.75); setParam(b + 89 + s, 0.9); } if (+sel.value === 23) { setParam(o + 2, 0.75); setParam(o + 3, 0.5); setParam(o + 4, 0.4); setParam(b + 89 + s, 0.3); } if (+sel.value === 17) { setParam(o + 2, 0.8); setParam(o + 4, 0.3); setParam(b + 89 + s, 3 / 11); } if (+sel.value === 18) { setParam(o + 2, 1); setParam(o + 3, 0.5); } if (+sel.value === 19) { setParam(o + 2, 0.5); setParam(o + 3, 0.8); } if (+sel.value === 20) { setParam(o + 2, 0.4); setParam(o + 3, 0.3); setParam(o + 4, 0.5); } if (+sel.value === 21) { setParam(o + 2, 0.7); setParam(o + 3, 0.5); } if (+sel.value === 22) { setParam(o + 2, 0.6); setParam(o + 3, 0.6); setParam(o + 4, 0.4); setParam(b + 89 + s, 0.5); } buildInsp(); });
+      sel.addEventListener('change', function () { setParam(o, +sel.value); if ([1, 28, 29, 30].indexOf(+sel.value) >= 0) FX[+sel.value].p.forEach(function (d, i) { if (d[2] !== undefined) setParam(fxAddr(b, s, i), d[2]); }); if (+sel.value === 26) { setParam(o + 2, 0); setParam(o + 3, 0); setParam(o + 4, 0); setParam(b + 89 + s, 1); } if (+sel.value === 27) { setParam(o + 2, 0.75); setParam(o + 3, 0.5); setParam(o + 4, 0.7); setParam(b + 89 + s, 0.6); } if (+sel.value === 24) { setParam(o + 2, 0.1); setParam(o + 3, 0.5); setParam(o + 4, 0.4); setParam(b + 89 + s, 0); } if (+sel.value === 25) { setParam(o + 2, 0.75); setParam(o + 3, 0.5); setParam(o + 4, 0.75); setParam(b + 89 + s, 0.9); } if (+sel.value === 23) { setParam(o + 2, 0.75); setParam(o + 3, 0.5); setParam(o + 4, 0.4); setParam(b + 89 + s, 0.3); } if (+sel.value === 17) { setParam(o + 2, 0.8); setParam(o + 4, 0.3); setParam(b + 89 + s, 3 / 11); } if (+sel.value === 18) { setParam(o + 2, 1); setParam(o + 3, 0.5); } if (+sel.value === 19) { setParam(o + 2, 0.5); setParam(o + 3, 0.8); } if (+sel.value === 20) { setParam(o + 2, 0.4); setParam(o + 3, 0.3); setParam(o + 4, 0.5); } if (+sel.value === 21) { setParam(o + 2, 0.7); setParam(o + 3, 0.5); } if (+sel.value === 22) { setParam(o + 2, 0.6); setParam(o + 3, 0.6); setParam(o + 4, 0.4); setParam(b + 89 + s, 0.5); } buildInsp(); });
       body.append(h('div', { class: 'card' },
         h('div', { class: 'row' }, h('span', { class: 'mono dim', text: '0' + (s + 1) }), sel, type ? toggle(o + 1, 'On', 'insp', 'mini') : null),
         FX[type].p.map(function (d, i) { return slider(fxAddr(b, s, i), d[0], 'insp', d[1], d[2]); }),
@@ -8147,7 +8779,12 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     ['Infinite zooms, waves and hidden objects', ['Droste spiral zooms into rings of polygons for ever; Wave tunnel flies wavy rings toward you; Endless ocean rolls rows of waves toward you with nearer waves hiding those behind; Standing waves shows two travelling waves and their sum. Peekaboo hill, Behind bars and Eclipse hide parts of any object behind a hill, bars or a passing disc. Each has presets of the same name or nearby in the Presets window.']],
     ['Layer masks', ['A mask is a shape, such as a circle, that stays drawn and hides whatever another layer draws outside it. Any layer can be a mask, in two ways.', 'As an effect: give the mask layer the Mask effect (effect 26). Masks chooses what it masks: the layer below, layer 1, 2, 3 or 4, or every other layer, and can be changed at any time, automated or moved by an LFO. Keep inside or outside. Hidden parts: Hidden blanks them on this scope; Onto the edge slides them along the mask edge instead, which also hides them on a hardware oscilloscope. Mask itself: Shown draws the mask, Not drawn keeps it working but invisible. The mask\'s shape is whatever that layer draws, with all its effects, so it can move, spin and pulse.', 'As a script: the Layer masks group in the script library has Porthole, Lens over the city and Moon window (the code behind those presets), Circle mask, Iris mask (opens and closes on the beat), Spotlight mask (wanders in time), Window mask (a rounded rectangle) and Object mask (the layer\'s own object).', 'Porthole, Lens over the city and Moon window have four switches, cut_layer1 to cut_layer4: switch on every layer the shape should cut, at any time. Circle mask, Iris mask and Spotlight mask use one target slider instead: 0 the layer below, 1 to 4 that layer, 5 every other layer.', 'Any shape: the form slider in Porthole, Lens over the city, Moon window, Circle mask, Iris mask and Spotlight mask picks the outline: 0 circle, 1 square, 2 diamond, 3 triangle, 4 hexagon, 5 star, 6 heart, or 7 the first shape added to the layer with Add Shapes, so any object from the shape library or one you draw can be the mask. The angle slider turns it. Object mask uses the layer\'s own object, and Window mask a rounded rectangle.', 'In your own scripts, call mask(target, keep outside, onto edge, show) in frame(). Target 0 to 5 works as above; for a set of layers use 8 plus 1 for layer 1, 2 for layer 2, 4 for layer 3 and 8 for layer 4, so mask(11, 0, 0, 1) cuts layers 1 and 2.', 'From the Global tab: Masks has one row per layer. Choose Masked by layer 1 to 4 for the layer that cuts it, or Not masked. One layer can cut several: set Layer 1 and Layer 2 both to Layer 3 and a circle on layer 3 cuts both. Rows can be changed at any time and automated, so the mask can jump from layer to layer.', 'The Layer masks presets show all three: Iris on the beat, Spotlight, Heart window, Keyhole ocean, Porthole, Lens over the city and Moon window. Use the Stack view to see the mask over the layers it masks.']],
     ['Audio track', ['The timeline has an audio track at the top. Load audio brings in a WAV, AIFF, MP3 or M4A file of up to 8 minutes. It plays when the timeline plays: the start of the file is at bar 1 (Offset moves it, in beats) at the project tempo, so when the loop is on, the part of the audio under the loop area loops with it. The waveform is drawn under the bars it plays at.', 'Use: Play along adds it to what you hear (the scope keeps showing the layers); Draw on a layer lets a layer draw it, left channel across and right channel up, like Vektur Vortex input; Both does both. On switches it off and on, and the volume slider sets its level; all of these can be automated.', 'The audio stays on this device and comes back when you open Vektur Sonic again. Presets keep the track settings but not the audio itself, so a shared preset plays without it. Remove takes the audio out.']],
-    ['Grid position', ['Grid position (effect 24) puts an invisible chess board of 64 squares over the scope and moves the object from square to square, one move each step. Move every sets the step in time with the tempo, from 1/32 of a bar to 32 bars. Glide is how much of each step the move takes: Jump appears straight on the next square; higher values slide there. Size scales the object, from one square to the whole board.', 'Moves: Typed squares follows the squares you type in the Squares box, the way chess writes them: A4, E7, H1 (letters a to h across, numbers 1 to 8 up; spaces, commas and capitals do not matter). Random squares picks any square each step. Knight moves hops like a chess knight, starting from the first typed square or b1. With no squares typed, Typed squares moves at random.']],
+    ['Grid position', ['Grid position (effect 24) puts an invisible chess board of 64 squares over the scope and moves the object from square to square, one move each step. Move every sets the step in time with the tempo, from 1/32 of a bar to 32 bars. Glide is how much of each step the move takes: Jump appears straight on the next square; higher values slide there. Size scales the object, from one square to the whole board.', 'Moves: Typed squares follows the squares you type in the Squares box, the way chess writes them: A4, E7, H1 (letters a to h across, numbers 1 to 8 up; spaces, commas and capitals do not matter). Random squares picks any square each step. Knight moves hops like a chess knight, starting from the first typed square or b1. With no squares typed, Typed squares moves at random.', 'Diagonal slides corner to corner and bounces off the edges of the board. Horizontal (row by row) walks along each row and back along the next; Vertical (column by column) does the same up and down the columns. Vanish and reappear disappears at the end of each step and shows up on a new random square: here Glide sets how much of the step it stays hidden. Around the edge circles the board along its outer squares. These start from the first typed square, or a1.']],
+    ['Duplicate', ['Duplicate (effect 1) draws up to 16 copies of the layer. Count sets how many. Layout: Formation places them side by side in rows: 2 side by side, 4 as two over two, 8 as two rows of four, 9 as three rows of three, 16 as four rows of four, and odd counts (3, 5, 7) as triangles. Row, Column and Ring line them up across, down or round a circle. Diagonal (3D) and Nested keep the earlier style: copies stepped into depth, or shrinking inside one another. Spacing sets the size of each copy in its place.', 'Z motion makes each copy zoom toward you and back on its own, in time with the tempo: Random (a new depth for each copy every beat), Wave (a wave runs through the copies once a bar), Ripple from centre, Alternate (neighbours move opposite ways), Breathe together, One by one (each copy comes forward in turn) and Bounce.']],
+    ['Explode', ['Explode (effect 28) takes the object apart: every piece of its outline breaks from its neighbours, with no lines left joining them, and flies out, then flies back together. Pattern: Radial (out from the centre), Square (outward in a square front), Random (every piece its own way) or Spiral. Distance sets how far; at 100% the pieces fly off the screen. Cycle is the time for one burst and return, in step with the tempo; Held apart keeps the pieces where Distance puts them. Tumble spins each piece as it flies.']],
+    ['Cinematic', ['Cinematic (effect 29) has twelve moves: Off left, back in right; Off right, back in left; Off the top, back in below; Laser etch (a beam from the corner draws the picture on); Code rain (the picture melts into falling columns of dots and forms again); Scanline reveal; Glitch slices; Hyperspace streaks; Iris reveal; Film flicker; Camera shake (a jolt on every beat); and Drop and bounce.', 'Cycle sets how long each move takes, in step with the tempo. Amount sets how strong it is. Hold is the share of each cycle the picture rests, fully formed, before the move starts again.']],
+    ['Fractals, attractors, flight and objects', ['New scripts in the library. Fractals, attractors and warps: Fractal generator (recursive Koch-style edges that morph), Attractor (Lorenz, Rossler, Aizawa, Thomas and Halvorsen, solved as the beam draws), Dimensional fold (folds the layer\'s object into 3D), Quantum drift (smooth random wandering that collapses on the beat), Harmonic resonator (stacked harmonics along the outline), Feedback tunnel, Particle emitter and Fractal zoom. Dimensional fold, Quantum drift and Harmonic resonator change the layer\'s own object, so they work on any shape or stacked on a script.', 'Flight and objects: Trench flight (a fast flight down a trench, with fighters and lasers; its Part slider lets three layers draw it in three colours, as the Trench run preset does), Tesseract (the 4D cube turning through the fourth dimension) and Cube unfolding (a cube that opens into a flat cross and folds shut). New shapes: Tesseract under Solids, Wire head under Figures and creatures, and Delta fighter under Vehicles and sci-fi, each also as a mesh.']],
+    ['Polar warp', ['Polar warp (effect 30) bends the picture round a centre. Rows to rings turns lines across the screen into rings and lines up the screen into spokes; Rings to rows unrolls round shapes into rows; Tunnel bends it into a deep well. Amount blends from the plain picture to the full warp. Twist winds it into a spiral, and Spin turns it in time with the tempo.']],
     ['Drums and pitch envelope', ['Any layer can be a drum. Every shape has a sound: a circle is a pure low tone, corners and spikes add bright harmonics, and a cloud of random points played slowly sounds as noise. Give the layer a short envelope (Attack near 0, Decay 0.05 to 1.5 s, Sustain 0) and play it with piano-roll notes or the keyboard.', 'Pitch envelope (Layer tab): each note starts Pitch drop semitones above its pitch and glides down to it over Pitch time. A drop of 12 to 36 with a time of 0.02 to 0.1 s is a kick drum\'s thump; a slower time makes a laser or a falling 808. A negative drop makes the pitch rise into the note instead. Kicks and toms are pitched: their notes in the piano roll set their pitch.', 'Pitch bend (Global tab) bends every layer that follows the keyboard, over Bend range semitones (up to 24). A MIDI controller\'s pitch-bend wheel moves it; it can also be automated in the timeline.', 'The Drum shapes group in the script library: Kick bloom, Kick seed, Sub orbit and Thump flower for kicks; Snare burst and Clap shards for snare and clap bodies; Noise cloud for the hiss of a snare, a clap or a hi-hat (play it at 5 to 30 Hz with Follow keyboard off); Rim tick for rim shots and woodblocks; Tom drum for toms.', 'Presets in the Drums group: Pitched kicks, 808 drop, Hard kick, Flower thumps, Snare crack, Tight snare, Rim shots, Clap shards, Tom fill, Laser drops, Rising zaps and Shape drum kit (kick, snare, snare hiss and hats on four layers).']],
     ['Fly-through', ['Fly-through (effect 27) sends copies of any object, mesh or script flying toward you out of the distance, one after another. Each copy tumbles as it comes, grows in out of a dissolve at the back and dissolves again at the front, while new copies appear behind it, so the stream never ends.', 'Speed: copies per beat, toward you above the middle and away below it. Copies: how many are in flight at once (2 to 12). Tumble: turns each copy makes on its way, either direction. Fade at front: how much of the near end the copies dissolve over; None lets them fly past the edges.', 'In code: the Fly-through group in the script library has Fly-through (the same flight for the layer\'s own object, or stacked on your own script), Coil spiral (a spring wound round a curved spine), Coil fly-through (coiled spirals that coil up out of nothing at the back, tumble toward you and dissolve) and Forming spirals (flat spirals that wind themselves up as they come). In your own scripts, set copies in frame() and read copy to place each copy; pen = 0 dissolves a point.', 'Presets: Coil fly-through, Spring stream, Forming spirals, Mesh fly-through and Knights in flight.']],
     ['Spin zoom', ['Spin zoom (effect 25) sends copies of the object flying toward you without end, like Zoom, and turns each one as it comes: Turns is how many turns it makes on the way, Axis chooses X, Y or Z.']],

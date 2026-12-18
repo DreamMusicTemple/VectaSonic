@@ -119,6 +119,32 @@ run('zoom effect with spin', 500); send({ t: 'p', a: 122, v: 0.2, i: 1 }); run('
 fresh(); send({ t: 'all', buf: base({ 21: 1, 22: 3, 216: 0, 316: 1 }) }); send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 }); send({ t: 'tab', l: 2, buf: table('Circle', 256), n: 256 });
 run('input auto, nothing arriving', 60); setSig(0.6, 220, 330); run('input auto, Lissajous arriving on layer 3', 200); setSig(0, 0, 0); run('input auto, signal stopped and held', 300);
 send({ t: 'p', a: 21, v: 2, i: 1 }); send({ t: 'p', a: 22, v: 1, i: 1 }); setSig(0.4, 110, 165); run('input always on layer 1', 120); send({ t: 'p', a: 21, v: 0, i: 1 }); run('input off', 60); setSig(0, 0, 0);
+// 4i. Duplicate layouts and Z motion, the new Grid position moves, Explode, Cinematic and Polar warp
+{
+  const fx = (slot, type, p1, p2, p3, p4, extra) => { const b = 100, o = b + 20 + slot * 5, q = { [o]: type, [o + 1]: 1, [o + 2]: p1, [o + 3]: p2, [o + 4]: p3, [b + 89 + slot]: p4 }; return Object.assign(q, extra || {}); };
+  [[1 / 15, 0, 0.7, 0], [3 / 15, 0, 0.7, 0.2], [2 / 15, 0, 0.5, 0.3], [7 / 15, 0, 0.8, 0.4], [8 / 15, 0, 0.6, 0.55], [1, 0, 0.9, 0.7], [9 / 15, 0, 0.7, 0.8], [5 / 15, 0.2, 0.7, 0.95],
+   [6 / 15, 0.4, 0.5, 0.2], [11 / 15, 0.6, 0.5, 0.45], [4 / 15, 0.75, 0.6, 0.3], [4 / 15, 0.9, 0.55, 0], [3 / 15, 0.9, 0.7, 0.6]].forEach((d) => {
+    fresh(); send({ t: 'all', buf: base(fx(0, 1, d[0], d[1], d[2], d[3], { 1: 126, 107: 20, 108: 30 })) }); send({ t: 'tab', l: 0, buf: table('Cube', 512), n: 512 });
+    send({ t: 'play', on: 1, pos: 0 }); run('duplicate ' + d.map((v) => v.toFixed(3)).join(' '), 220);
+  });
+  for (let m = 3; m < 8; m++) {
+    fresh(); send({ t: 'all', buf: base(fx(0, 24, (m + 0.5) / 8, 0.2, m === 6 ? 0.3 : 0.5, 0.1, { 1: 150 })) }); send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 });
+    if (m === 7) send({ t: 'grid', l: 0, s: 0, sq: [27] });
+    run('grid position move ' + m, 400);
+  }
+  [[0.1, 0.6, 0.55, 0], [0.3, 0.8, 0.5, 0.5], [0.6, 1, 0.45, 0.2], [0.9, 0.5, 0.5, 1], [0.6, 0.6, 0, 0.3]].forEach((d) => {
+    fresh(); send({ t: 'all', buf: base(fx(0, 28, d[0], d[1], d[2], d[3], { 1: 160 })) }); send({ t: 'tab', l: 0, buf: table('Icosahedron', 512), n: 512 });
+    run('explode ' + d.join(' '), 500);
+  });
+  for (let m = 0; m < 12; m++) {
+    fresh(); send({ t: 'all', buf: base(fx(0, 29, (m + 0.5) / 12, 0.5, 0.8, 0.3, { 1: 150 })) }); send({ t: 'tab', l: 0, buf: table('Heart', 512), n: 512 });
+    run('cinematic ' + m, 450);
+  }
+  for (let m = 0; m < 3; m++) {
+    fresh(); send({ t: 'all', buf: base(fx(0, 30, 0.8, (m + 0.5) / 3, 0.7, 0.8, { 1: 120 })) }); send({ t: 'tab', l: 0, buf: table('Square', 256), n: 256 });
+    run('polar warp ' + m, 300);
+  }
+}
 // 4h. Grid position (typed squares, random, knight's moves), Spin zoom, loop counts, and the new Z and axis options
 {
   const fx = (slot, type, p1, p2, p3, p4, extra) => { const b = 100, o = b + 20 + slot * 5, q = { [o]: type, [o + 1]: 1, [o + 2]: p1, [o + 3]: p2, [o + 4]: p3, [b + 89 + slot]: p4 }; return Object.assign(q, extra || {}); };

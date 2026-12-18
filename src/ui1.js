@@ -86,7 +86,7 @@
     LP(99, 'pitch.time', 'Pitch time', 0.001, 2, 0.08, { unit: ' s', dec: 3, pow: 3, short: 'P time' });
     for (var s = 0; s < 8; s++) {
       var o = 20 + s * 5, fid = 'fx' + (s + 1) + '.';
-      LP(o, fid + 'type', 'FX' + (s + 1) + ' type', 0, 27, 0, { disc: 1, dec: 0, fxslot: s });
+      LP(o, fid + 'type', 'FX' + (s + 1) + ' type', 0, 30, 0, { disc: 1, dec: 0, fxslot: s });
       LP(o + 1, fid + 'on', 'FX' + (s + 1) + ' on', 0, 1, 1, { bool: 1 });
       for (var q = 0; q < 3; q++) LP(o + 2 + q, fid + 'p' + (q + 1), 'FX' + (s + 1) + ' P' + (q + 1), 0, 1, 0.5, { fx: 1, fxslot: s, fxp: q });
       LP(81 + s, fid + 'speed', 'FX' + (s + 1) + ' speed', 0, 1, 0, { fxspeed: 1, fxslot: s });
@@ -97,9 +97,14 @@
   var pctf = function (v) { return Math.round(v * 100) + '%'; };
   /* tempo-synced lengths, as fractions and multiples of one bar */
   var SYNC = ['1/32', '1/16', '1/8', '1/4', '1/2', '1 bar', '2 bars', '4 bars', '8 bars', '16 bars', '32 bars'];
+  var DUPLAY = ['Formation', 'Row', 'Column', 'Ring', 'Diagonal (3D)', 'Nested'];
+  var DUPZ = ['Off', 'Random', 'Wave', 'Ripple from centre', 'Alternate', 'Breathe together', 'One by one', 'Bounce'];
+  var GPMOVES = ['Typed squares', 'Random squares', 'Knight moves', 'Diagonal', 'Horizontal (row by row)', 'Vertical (column by column)', 'Vanish and reappear', 'Around the edge'];
+  var CINE = ['Off left, back in right', 'Off right, back in left', 'Off the top, back in below', 'Laser etch', 'Code rain', 'Scanline reveal', 'Glitch slices', 'Hyperspace streaks', 'Iris reveal', 'Film flicker', 'Camera shake', 'Drop and bounce'];
   var FX = [
     { name: 'None', p: [] },
-    { name: 'Duplicate', p: [['Count', function (v) { return String(1 + Math.round(v * 7)); }], ['Offset', function (v) { return (v * 0.6).toFixed(2); }], ['Spread', function (v) { return (0.3 + 0.7 * v).toFixed(2); }]] },
+    { name: 'Duplicate', p: [['Count', function (v) { return String(1 + Math.round(v * 15)); }, 1 / 15], ['Layout', function (v) { return DUPLAY[Math.min(5, Math.floor(v * 6))]; }, 0],
+      ['Spacing', function (v) { return Math.round((0.3 + 0.7 * v) * 100) + '%'; }, 0.7], ['Z motion', function (v) { return DUPZ[Math.min(7, Math.floor(v * 8))]; }, 0]] },
     { name: 'Wavefolder', p: [['Drive', function (v) { return (1 + v * 7).toFixed(1); }], ['Fold', function (v) { return (0.2 + 0.8 * v).toFixed(2); }], ['Mix', pctf]] },
     { name: 'Spin', p: [['Speed', function (v) { return ((v * 2 - 1) * 2).toFixed(2) + ' Hz'; }, 0.5], ['Axis', function (v) { return 'XYZ'[Math.min(2, Math.floor(v * 3))]; }]] },
     { name: 'Wobble', p: [['Amount', pctf], ['Rate', function (v) { return (v * 8).toFixed(1) + ' Hz'; }], ['Waves', function (v) { return String(1 + Math.round(v * 11)); }], ['Depth (Z)', function (v) { return ((v * 2 - 1) * 0.4).toFixed(2); }, 0.5]] },
@@ -123,15 +128,22 @@
     { name: 'Shear', p: [['Lean X', function (v) { return ((v * 2 - 1) * 1.5).toFixed(2); }, 0.5], ['Lean Y', function (v) { return ((v * 2 - 1) * 1.5).toFixed(2); }, 0.5], ['Lean Z', function (v) { return ((v * 2 - 1) * 1.5).toFixed(2); }, 0.5]] },
     { name: 'Stretch', p: [['Amount', pctf], ['Elasticity', pctf], ['Length', function (v) { return '+' + Math.round(v * 300) + '%'; }], ['Axis', function (v) { return 'XYZ'[Math.min(2, Math.floor(v * 3))]; }]] },
     { name: 'Zoom', p: [['Speed', function (v) { var r = (v * 2 - 1); return Math.abs(r) < 0.005 ? 'Still' : (r > 0 ? 'In ' : 'Out ') + Math.abs(r).toFixed(2) + ' per beat'; }], ['Objects', function (v) { return String(2 + Math.round(v * 10)); }], ['Snake', pctf], ['Waves', function (v) { return (0.5 + v * 3.5).toFixed(1); }]] },
-    { name: 'Grid position', p: [['Moves', function (v) { return v < 1 / 3 ? 'Typed squares' : v < 2 / 3 ? 'Random squares' : 'Knight moves'; }], ['Move every', function (v) { return SYNC[Math.round(v * 10)]; }], ['Glide', function (v) { return v < 0.01 ? 'Jump' : Math.round(v * 100) + '% of the move'; }], ['Size', function (v) { return v < 0.005 ? 'One square' : Math.round((0.125 * (1 + 7 * v)) * 100) + '% of the board'; }]] },
+    { name: 'Grid position', p: [['Moves', function (v) { return GPMOVES[Math.min(7, Math.floor(v * 8))]; }], ['Move every', function (v) { return SYNC[Math.round(v * 10)]; }], ['Glide', function (v) { return v < 0.01 ? 'Jump' : Math.round(v * 100) + '% of the move'; }], ['Size', function (v) { return v < 0.005 ? 'One square' : Math.round((0.125 * (1 + 7 * v)) * 100) + '% of the board'; }]] },
     { name: 'Spin zoom', p: [['Speed', function (v) { var r = (v * 2 - 1); return Math.abs(r) < 0.005 ? 'Still' : (r > 0 ? 'In ' : 'Out ') + Math.abs(r).toFixed(2) + ' per beat'; }], ['Objects', function (v) { return String(2 + Math.round(v * 10)); }], ['Turns', function (v) { return ((v * 2 - 1) * 2).toFixed(2) + ' per flight'; }, 0.5], ['Axis', function (v) { return 'XYZ'[Math.min(2, Math.floor(v * 3))]; }]] },
     { name: 'Mask', p: [['Masks', function (v) { return ['The layer below', 'Layer 1', 'Layer 2', 'Layer 3', 'Layer 4', 'Every other layer'][Math.min(5, Math.max(0, Math.round(v * 5)))]; }], ['Keep', function (v) { return v < 0.5 ? 'Inside' : 'Outside'; }], ['Hidden parts', function (v) { return v < 0.5 ? 'Hidden' : 'Onto the edge'; }], ['Mask itself', function (v) { return v >= 0.5 ? 'Shown' : 'Not drawn'; }]] },
     { name: 'Fly-through', p: [['Speed', function (v) { var r = (v * 2 - 1); return Math.abs(r) < 0.005 ? 'Still' : (r > 0 ? 'Toward you ' : 'Away ') + Math.abs(r).toFixed(2) + ' per beat'; }], ['Copies', function (v) { return String(2 + Math.round(v * 10)); }], ['Tumble', function (v) { return ((v * 2 - 1) * 2).toFixed(2) + ' turns per flight'; }, 0.5], ['Fade at front', function (v) { return v < 0.01 ? 'None' : Math.round(v * 100) + '%'; }]] }
+    ,{ name: 'Explode', p: [['Pattern', function (v) { return ['Radial', 'Square', 'Random', 'Spiral'][Math.min(3, Math.floor(v * 4))]; }, 0],
+      ['Distance', function (v) { return v >= 0.995 ? 'Off screen' : (v * 2.5).toFixed(2); }, 0.5],
+      ['Cycle', function (v) { var k = Math.round(v * 11); return k ? SYNC[k - 1] : 'Held apart'; }, 0.64], ['Tumble', function (v) { return (v * 2).toFixed(2) + ' turns'; }, 0.25]] },
+    { name: 'Cinematic', p: [['Move', function (v) { return CINE[Math.min(11, Math.floor(v * 12))]; }, 0], ['Cycle', function (v) { return SYNC[Math.round(v * 10)]; }, 0.6],
+      ['Amount', pctf, 0.7], ['Hold', function (v) { return Math.round(v * 80) + '% of the cycle'; }, 0.3]] },
+    { name: 'Polar warp', p: [['Amount', pctf, 1], ['Mode', function (v) { return ['Rows to rings', 'Rings to rows', 'Tunnel'][Math.min(2, Math.floor(v * 3))]; }, 0],
+      ['Twist', function (v) { return ((v * 2 - 1) * 2).toFixed(2) + ' turns'; }, 0.5], ['Spin', function (v) { var r = v * 2 - 1; return Math.abs(r) < 0.005 ? 'Still' : r.toFixed(2) + ' turns per beat'; }, 0.5]] }
   ];
   /* the four parameter addresses of effect slot s on the layer whose block starts at b */
   function fxAddr(b, s, q) { return q < 3 ? b + 22 + s * 5 + q : b + 89 + s; }
   /* one colour per effect, used for its automation lanes */
-  var FXHUE = [0, 28, 0, 200, 170, 320, 50, 280, 220, 95, 185, 340, 260, 15, 150, 65, 300, 120, 205, 35, 330, 80, 265, 160, 110, 300, 245, 140];
+  var FXHUE = [0, 28, 0, 200, 170, 320, 50, 280, 220, 95, 185, 340, 260, 15, 150, 65, 300, 120, 205, 35, 330, 80, 265, 160, 110, 300, 245, 140, 10, 55, 290];
   function toNorm(p, v) { return p.log ? Math.log(v / p.min) / Math.log(p.max / p.min) : p.pow ? Math.pow(Math.max(0, (v - p.min) / (p.max - p.min)), 1 / p.pow) : (v - p.min) / (p.max - p.min); }
   function fromNorm(p, n) { n = clamp(n, 0, 1); var v = p.log ? p.min * Math.pow(p.max / p.min, n) : p.min + (p.max - p.min) * (p.pow ? Math.pow(n, p.pow) : n); return p.dec === 0 ? Math.round(v) : v; }
   function fmt(p, v) { if (p.bool) return v >= 0.5 ? 'On' : 'Off'; if (p.pct) return pctf(v); return v.toFixed(p.dec) + p.unit; }
@@ -752,7 +764,7 @@
         if (d) {
           var lib = Shapes.lib[d.shape]; if (lib && lib.d3) { p[b + 7] = Math.round(lib.ax * 57.3); p[b + 8] = Math.round(lib.ay * 57.3); }
           for (k in d.p || {}) { p[b + +k] = d.p[k]; if (+k >= 60 && +k <= 75) L.sv = true; }
-          (d.fx || []).forEach(function (f, s) { var o = b + 20 + s * 5; p[o] = f[0]; p[o + 1] = 1; p[o + 2] = f[1]; p[o + 3] = f[2]; p[o + 4] = f[3]; });
+          (d.fx || []).forEach(function (f, s) { var o = b + 20 + s * 5; p[o] = f[0]; p[o + 1] = 1; p[o + 2] = f[1]; p[o + 3] = f[2]; p[o + 4] = f[3]; if (f.length > 4) p[b + 89 + s] = f[4]; });
           L.notes = (d.notes || []).map(function (q) { return { t: q[0], d: q[1], n: q[2] }; });
           L.pins = (d.pins || []).map(function (q) { return { t: q[0], name: q[1], code: q[1] === 'Script off' ? '' : libCode(q[1]), vals: q[2] || {} }; });
         }
@@ -771,6 +783,19 @@
     var SG = 'Signal glyphs', LF = function (o) { return Object.assign({ on: true, shape: 0, bi: true, sync: true, hz: 1, div: 5, dests: [] }, o); };
     var GLOBE = { shape: 'Wire globe', p: { 0: 0.95, 1: 82.5, 3: 512, 14: 0.3, 16: 1 }, fx: [[3, 0.53, 0.5, 0], [3, 0.52, 0, 0]] };
     var MORE = [
+      ['Trench run', { group: 'Flight and objects', view: 'stack', g: { 1: 132, 3: 0.35 }, L: [{ shape: 'Script', lib: 'Trench flight', p: { 1: 55, 3: 2048, 13: 130, 60: 1 / 3 } }, { shape: 'Script', lib: 'Trench flight', p: { 0: 0.7, 1: 82.5, 3: 1024, 13: 200, 60: 2 / 3 } }, { shape: 'Script', lib: 'Trench flight', p: { 0: 0.6, 1: 110, 3: 256, 13: 345, 60: 1 } }] }],
+      ['Tesseract turning', { group: 'Flight and objects', view: 'solo', g: { 1: 100, 3: 0.5 }, L: [{ shape: 'Script', lib: 'Tesseract', p: { 1: 55, 3: 2048, 13: 185, 107: 20, 108: 30 }, fx: [[3, 0.56, 0.4, 0]] }] }],
+      ['Cube into a cross', { group: 'Flight and objects', view: 'solo', g: { 1: 96, 3: 0.5 }, L: [{ shape: 'Script', lib: 'Cube unfolding', p: { 1: 82.5, 3: 1024, 13: 140, 107: 35, 108: -30 } }] }],
+      ['Wire head', { group: 'Flight and objects', view: 'solo', g: { 1: 90, 3: 0.55 }, L: [{ shape: 'Wire head', p: { 1: 40, 3: 4096, 13: 0, 10: 1.25, 11: 1.25, 12: 1.25 }, fx: [[3, 0.54, 0.4, 0]] }] }],
+      ['Lorenz butterfly', { group: 'Fractals and attractors', view: 'solo', g: { 1: 100, 3: 0.6 }, L: [{ shape: 'Script', lib: 'Attractor', p: { 1: 40, 3: 2048, 13: 30, 108: 25 }, fx: [[3, 0.53, 0.4, 0]] }] }],
+      ['Snowflake morph', { group: 'Fractals and attractors', view: 'solo', g: { 1: 110, 3: 0.5 }, L: [{ shape: 'Script', lib: 'Fractal generator', p: { 1: 55, 3: 2048, 13: 195 } }] }],
+      ['Endless fractal zoom', { group: 'Fractals and attractors', view: 'solo', g: { 1: 104, 3: 0.55 }, L: [{ shape: 'Script', lib: 'Fractal zoom', p: { 1: 55, 3: 2048, 13: 280 } }] }],
+      ['Cube formation', { group: 'Duplicate and explode', view: 'solo', g: { 1: 120, 3: 0.5 }, L: [{ shape: 'Cube', p: { 1: 220, 3: 256, 13: 160, 107: 20, 108: 30 }, fx: [[1, 8 / 15, 0, 0.75, 3.5 / 8]] }] }],
+      ['Sixteen hearts', { group: 'Duplicate and explode', view: 'solo', g: { 1: 124, 3: 0.5 }, L: [{ shape: 'Heart', p: { 1: 330, 3: 160, 13: 340 }, fx: [[1, 1, 0, 0.75, 6.5 / 8]] }] }],
+      ['Explode and return', { group: 'Duplicate and explode', view: 'solo', g: { 1: 118, 3: 0.45 }, L: [{ shape: 'Icosahedron', p: { 1: 55, 3: 1024, 13: 30 }, fx: [[28, 0.1, 0.6, 0.64, 0.25], [3, 0.55, 0.4, 0]] }] }],
+      ['Laser-etched title', { group: 'Cinematic', view: 'solo', g: { 1: 100, 3: 0.55 }, L: [{ shape: 'Text', text: TXT('VEKTUR SONIC', 'Vector', 0), p: { 1: 55, 3: 2048, 13: 10 }, fx: [[29, 3.5 / 12, 0.6, 0.7, 0.4]] }] }],
+      ['Code rain', { group: 'Cinematic', view: 'solo', g: { 1: 110, 3: 0.6 }, L: [{ shape: 'Text', text: TXT('VEKTUR', 'Vector', 0), p: { 1: 55, 3: 2048, 13: 125 }, fx: [[29, 4.5 / 12, 0.6, 0.9, 0.3]] }] }],
+      ['Polar tunnel', { group: 'Cinematic', view: 'solo', g: { 1: 112, 3: 0.55 }, L: [{ shape: 'Line grating', p: { 1: 55, 3: 2048, 13: 215 }, fx: [[30, 1, 0.9, 0.6, 0.7]] }] }],
       ['Iris on the beat', { group: 'Layer masks', view: 'stack', g: { 1: 118, 3: 0.4 }, L: [{ shape: 'Script', lib: 'Ridgelines', p: { 1: 55, 3: 2048, 13: 140 } }, { shape: 'Script', lib: 'Iris mask', p: { 0: 0.7, 1: 110, 3: 512, 13: 40, 60: 0.0, 61: 0.0, 62: 0.0, 63: 1.0, 64: 0.067, 65: 0.06, 66: 0.625, 67: 0.5 } }] }],
       ['Spotlight', { group: 'Layer masks', view: 'stack', g: { 1: 104, 3: 0.45 }, L: [{ shape: 'Flower of life', p: { 1: 82.5, 3: 2048, 10: 1.35, 11: 1.35, 12: 1.35, 13: 200 } }, { shape: 'Script', lib: 'Spotlight mask', p: { 0: 0.85, 1: 110, 3: 512, 13: 55, 60: 0.0, 61: 0.0, 62: 0.0, 63: 1.0, 64: 0.667, 65: 0.5, 66: 0.097 } }] }],
       ['Heart window', { group: 'Layer masks', view: 'stack', g: { 1: 96, 3: 0.45 }, L: [{ shape: 'Line grating', p: { 1: 55, 3: 2048, 10: 1.2, 11: 1.2, 12: 1.2, 13: 170 }, fx: [[3, 0.53, 0.66, 0]] }, { shape: 'Heart', p: { 0: 0.7, 1: 110, 3: 512, 7: 0, 8: 0, 13: 340, 89: 1 }, fx: [[26, 0, 0, 0], [11, 0.15, 0.25, 0]] }] }],
@@ -909,11 +934,11 @@
     return [
       { name: 'Init', group: 'Start', init: true, data: initData() },
       mk('Chladni Plate', { L: [{ shape: 'Rose', p: { 1: 108 }, fx: [[2, 0.35, 0.5, 1], [7, 0.2, 1, 0]] }, { shape: 'Lissajous 5:4', p: { 0: 0.5, 1: 162 }, fx: [[10, 0.3, 0.4, 0.6]] }], lanes: [[122, [[0, 0.1], [32, 0.7], [63, 0.1]]]] }),
-      mk('Sri Yantra', { L: [{ shape: 'Triangle', p: { 1: 96 }, fx: [[7, 0.7, 1, 0], [1, 0.45, 0, 0.55], [3, 0.53, 0.99, 0]] }, { shape: 'Circle', p: { 0: 0.4, 1: 144 }, fx: [[1, 0.6, 0, 0.5]] }] }),
+      mk('Sri Yantra', { L: [{ shape: 'Triangle', p: { 1: 96 }, fx: [[7, 0.7, 1, 0], [1, 3 / 15, 0.9, 0.55, 0], [3, 0.53, 0.99, 0]] }, { shape: 'Circle', p: { 0: 0.4, 1: 144 }, fx: [[1, 4 / 15, 0.9, 0.5, 0]] }] }),
       mk('Standing Wave', { L: [{ shape: 'Line', p: { 1: 60 }, fx: [[4, 0.6, 0.1, 0.5]] }], view: 'solo', lanes: [[124, [[0, 0.1], [16, 0.3], [32, 0.5], [48, 0.8]], 'hold']] }),
-      mk('Water Bowl', { L: [{ shape: 'Circle', p: { 1: 72 }, fx: [[4, 0.25, 0.05, 0.6], [1, 0.7, 0, 0.6], [10, 0.3, 0.3, 0.55]] }], view: 'solo', lanes: [[122, [[0, 0], [32, 0.6], [63, 0]]]] }),
+      mk('Water Bowl', { L: [{ shape: 'Circle', p: { 1: 72 }, fx: [[4, 0.25, 0.05, 0.6], [1, 5 / 15, 0.9, 0.6, 0], [10, 0.3, 0.3, 0.55]] }], view: 'solo', lanes: [[122, [[0, 0], [32, 0.6], [63, 0]]]] }),
       mk('Lotus 432', { L: [{ shape: 'Rose', p: { 1: 108 }, fx: [[11, 0.2, 0.03, 0]] }, { shape: 'Rose', p: { 0: 0.5, 1: 216, 9: 22 } }, { shape: 'Circle', p: { 0: 0.5, 1: 54 } }], lanes: [[209, [[0, -180], [63, 180]], 'linear']] }),
-      mk('Solfeggio Star', { L: [{ shape: 'Star', p: { 1: 132 }, fx: [[7, 0.3, 0, 0], [3, 0.56, 0.99, 0], [1, 0.3, 0, 0.7]] }], view: 'solo', lanes: [[113, [[0, 0], [63, 360]], 'linear']] }),
+      mk('Solfeggio Star', { L: [{ shape: 'Star', p: { 1: 132 }, fx: [[7, 0.3, 0, 0], [3, 0.56, 0.99, 0], [1, 2 / 15, 0.9, 0.7, 0]] }], view: 'solo', lanes: [[113, [[0, 0], [63, 360]], 'linear']] }),
       mk('Torus Field', { L: [{ shape: 'Torus (mesh)', p: { 1: 55, 3: 2048 }, fx: [[3, 0.54, 0.5, 0], [3, 0.52, 0, 0]] }], view: 'solo' }),
       mk('Merkaba', { L: [{ shape: 'Tetrahedron', p: { 1: 110 }, fx: [[3, 0.56, 0.5, 0]] }, { shape: 'Tetrahedron', p: { 1: 110, 7: 180 }, fx: [[3, 0.44, 0.5, 0]] }] }),
       mk('Flower of Life', { L: [{ shape: 'Circle', p: Object.assign({ 1: 96, 4: 0.38 }, S3), fx: [[7, 0.4, 0, 0]] }, { shape: 'Circle', p: Object.assign({ 1: 96 }, S3) }, { shape: 'Circle', p: { 1: 48, 10: 0.9, 11: 0.9, 12: 0.9 } }] }),

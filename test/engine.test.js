@@ -121,7 +121,7 @@ ok(/point/.test(e3), 'missing point(): ' + e3);
 const names = Object.keys(Shapes.lib);
 ok(names.length >= 50, names.length + ' shapes');
 const meshN = names.filter((n) => Shapes.lib[n].kind === 'Mesh'), procN = names.filter((n) => Shapes.lib[n].kind === 'Procedural');
-ok(meshN.length === 71 && procN.length === 191, meshN.length + ' mesh, ' + procN.length + ' procedural');
+ok(meshN.length === 74 && procN.length === 194, meshN.length + ' mesh, ' + procN.length + ' procedural');
 const tx = Shapes.textPolys('Hello, World 42!', 'Vector', 0), tx3 = Shapes.textPolys('DMT', 'Vector Slant', 0.2);
 ok(tx.length > 15 && tx3.length > tx.length / 4, 'stroke text: ' + tx.length + ' strokes; extruded DMT: ' + tx3.length);
 const badG = Object.keys(Shapes.lib).length; let gl = 0; 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,!?-:\'/+=_'.split('').forEach((ch) => { if (Shapes.textPolys(ch, 'Vector', 0).length) gl++; }); ok(gl === 47, gl + ' glyphs draw');

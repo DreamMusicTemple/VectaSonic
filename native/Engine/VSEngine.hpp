@@ -42,6 +42,10 @@ struct Layer {
     int flyN = 0; double flyS = 0, flyF = 0, flyPh = 0;  // Fly-through
     int gpOn = 0; double gx = 0, gy = 0, gs = 1;       // Grid position
     double wobZ = 0, wobT = -1, shz = 0; int bendAx = 0;
+    int dupLay = 0; double dCx[16] = { 0 }, dCy[16] = { 0 }, dS[16] = { 0 };          // Duplicate: each copy's centre and scale
+    double exE = 0, exD = 0, exTb = 0; int exPat = 0, exN = 8;                          // Explode
+    int cin = 0; double cinA = 0, cinPh = 0, cinAm = 0, cinClk = 0; long long cinK = 0;  // Cinematic
+    double pol = 0, polTw = 0, polRot = 0; int polM = 0;                                // Polar warp
     // masks: this layer's outline (256 points, recorded as it is drawn) and its inside, as a 128 x 128 map
     float mk[512] = { 0 }; uint8_t mkGrid[16384] = { 0 }; double mkAge = 1e9; int mkOn = 0, mkT = -1, mkInv = 0, mkEdge = 0, mkShow = 1;
     int fxMask = -1, fxMkI = 0, fxMkE = 0, fxMkS = 1, smkT = -1, smkI = 0, smkE = 0, smkS = 1;
@@ -482,10 +486,29 @@ private:
         if (bad) { const char* msg = bad->error; bad->failed = false; if (!y.errSent) { y.errSent = true; if (host) host->scriptError(li, msg); } }
     }
 
+    // Duplicate formations: copies per row, top row first
+    static const int* frows(int n, int& R) {
+        static const int T[17][5] = { { 1 }, { 1 }, { 2 }, { 1, 2 }, { 2, 2 }, { 2, 3 }, { 3, 3 }, { 3, 4 }, { 4, 4 }, { 3, 3, 3 }, { 1, 2, 3, 4 }, { 3, 4, 4 }, { 4, 4, 4 }, { 3, 5, 5 }, { 4, 5, 5 }, { 1, 2, 3, 4, 5 }, { 4, 4, 4, 4 } };
+        static const int RN[17] = { 1, 1, 1, 2, 2, 2, 2, 2, 2, 3, 4, 3, 3, 3, 3, 5, 4 };
+        R = RN[n]; return T[n];
+    }
+    // the Grid position square for step k in the moving patterns: 3 diagonal, 4 rows, 5 columns, 7 around the edge
+    static int gpSq(int mode, long long k, int s0) {
+        if (mode == 3) { const long long tf = ((s0 & 7) + k) % 14, tr = ((s0 >> 3) + k) % 14; const int f = (int)((tf + 14) % 14), r = (int)((tr + 14) % 14); return (f < 8 ? f : 14 - f) + (r < 8 ? r : 14 - r) * 8; }
+        if (mode == 4) { const int i = (int)((((s0 + k) % 64) + 64) % 64), r = i >> 3, f = i & 7; return ((r & 1) ? 7 - f : f) + r * 8; }
+        if (mode == 5) { const int i = (int)(((((s0 & 7) * 8 + (s0 >> 3) + k) % 64) + 64) % 64), c = i >> 3, r = i & 7; return c + ((c & 1) ? 7 - r : r) * 8; }
+        const int f0 = s0 & 7, r0 = s0 >> 3; int st = 0;
+        if (r0 == 0) st = f0; else if (f0 == 7) st = 7 + r0; else if (r0 == 7) st = 14 + (7 - f0); else if (f0 == 0) st = 21 + (7 - r0);
+        const int i = (int)((((st + k) % 28) + 28) % 28);
+        if (i < 7) return i; if (i < 14) return 7 + (i - 7) * 8; if (i < 21) return (7 - (i - 14)) + 56; return (7 - (i - 21)) * 8;
+    }
+    static double sstep(double x) { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
+
     void setup(Layer& y, int b, double dt, bool anySolo) {
-        static const double FZ[28][4] = { { -1, -1, -1, -1 }, { -1, 0, 1, -1 }, { 0, 1, -1, -1 }, { 0.5, -1, -1, -1 }, { 0, -1, -1, -1 }, { 0, -1, -1, -1 }, { 1, -1, -1, -1 }, { 0, -1, -1, -1 }, { 0.5, -1, -1, -1 }, { 0.5, -1, -1, -1 },
+        static const double FZ[31][4] = { { -1, -1, -1, -1 }, { -1, -1, 1, -1 }, { 0, 1, -1, -1 }, { 0.5, -1, -1, -1 }, { 0, -1, -1, -1 }, { 0, -1, -1, -1 }, { 1, -1, -1, -1 }, { 0, -1, -1, -1 }, { 0.5, -1, -1, -1 }, { 0.5, -1, -1, -1 },
             { 0, 0, -1, -1 }, { 0, -1, -1, -1 }, { 0, -1, -1, -1 }, { 0, -1, -1, -1 }, { 0, -1, -1, -1 }, { 0, 1, -1, -1 }, { 0.5, -1, -1, -1 }, { 0.5, -1, -1, -1 },
-            { 0, -1, -1, -1 }, { -1, -1, -1, -1 }, { 0, -1, -1, -1 }, { 0.5, 0.5, -1, -1 }, { 0, -1, -1, -1 }, { 0.5, -1, 0, -1 }, { -1, -1, -1, -1 }, { 0.5, -1, 0.5, -1 }, { -1, -1, -1, -1 }, { 0.5, -1, 0.5, -1 } };
+            { 0, -1, -1, -1 }, { -1, -1, -1, -1 }, { 0, -1, -1, -1 }, { 0.5, 0.5, -1, -1 }, { 0, -1, -1, -1 }, { 0.5, -1, 0, -1 }, { -1, -1, -1, -1 }, { 0.5, -1, 0.5, -1 }, { -1, -1, -1, -1 }, { 0.5, -1, 0.5, -1 },
+            { -1, 0, -1, -1 }, { -1, -1, 0, -1 }, { 0, -1, 0.5, -1 } };
         static const double FR[4] = { 1, 0.618, 0.382, 0.5 };
         static const double RATIO[11] = { 1.0 / 32, 1.0 / 16, 1.0 / 8, 1.0 / 4, 1.0 / 2, 1, 2, 4, 8, 16, 32 };
         static const int LOOPN[7] = { 0, 1, 2, 4, 8, 16, 32 };
@@ -502,12 +525,12 @@ private:
         y.act = P[b + 16] >= 0.5 ? 0 : anySolo ? (P[b + 17] >= 0.5 ? 1 : 0) : 1;
         y.tx = P[b + 4]; y.ty = P[b + 5]; y.tz = P[b + 6];
         y.dupN = 1; y.dupOff = 0; y.dupSpr = 1; y.fold = 0; y.wob = 0; y.crush = 0; y.trLen = 1;
-        y.kal = 0; y.tw = 0; y.bend = 0; y.rip = 0; y.pulse = 1; y.jit = 0; y.sm = 1; y.dash = 0; y.fish = 0; y.hide = 0; y.ball = 0; y.grid = 0; y.flo = 0; y.shx = 0; y.shy = 0; y.strA = 0; y.zN = 0; y.z2N = 0; y.flyN = 0; y.gpOn = 0; y.wobZ = 0; y.wobT = -1; y.bendAx = 0; y.shz = 0; y.fxMask = -1;
+        y.kal = 0; y.tw = 0; y.bend = 0; y.rip = 0; y.pulse = 1; y.jit = 0; y.sm = 1; y.dash = 0; y.fish = 0; y.hide = 0; y.ball = 0; y.grid = 0; y.flo = 0; y.shx = 0; y.shy = 0; y.strA = 0; y.zN = 0; y.z2N = 0; y.flyN = 0; y.gpOn = 0; y.wobZ = 0; y.wobT = -1; y.bendAx = 0; y.shz = 0; y.fxMask = -1; y.exE = 0; y.cin = 0; y.pol = 0;
         y.onn = P[b + 97] >= 0.5 ? 1 : 0;
         bool spun = false;
         for (int s = 0; s < 8; s++) {
             const int oo = b + 20 + s * 5, type = (int)jsRound(P[oo]);
-            if (!type || P[oo + 1] < 0.5 || type > 27 || type < 0) { y.fph[s] = 0; continue; }
+            if (!type || P[oo + 1] < 0.5 || type > 30 || type < 0) { y.fph[s] = 0; continue; }
             // Loops: how many times the effect's motion runs before it rests (0 = for ever)
             const int li = (b - 100) / 100, nIdx = std::max(0, std::min(6, (int)jsRound(P[30 + li * 8 + s]))), N = LOOPN[nIdx], sig = type * 16 + nIdx;
             if (y.lsig[s] != sig || loopReset) { y.lsig[s] = sig; y.lc[s] = 0; y.ldone[s] = false; y.sc[s] = 0; y.sbt[s] = 0; }
@@ -523,7 +546,38 @@ private:
                 if (z[2] >= 0) p3 = z[2] + (p3 - z[2]) * (0.5 - 0.5 * std::cos(TAU * ph * FR[2]));
             } else y.fph[s] = 0;
             switch (type) {
-                case 1: y.dupN = 1 + (int)jsRound(p1 * 7); y.dupOff = p2 * 0.6; y.dupSpr = 0.3 + 0.7 * p3; break;
+                // Duplicate: Count (1 to 16), Layout (formation, row, column, ring, diagonal, nested), Spacing, Z motion
+                case 1: {
+                    const int n = 1 + (int)jsRound(p1 * 15), lay = std::min(5, (int)std::floor(p2 * 6)), zm = std::min(7, (int)std::floor(p4 * 8)); const double sp = 0.3 + 0.7 * p3;
+                    const double zc = N ? y.sbt[s] : beat, zi = std::floor(zc), zf = zc - zi;
+                    y.dupN = n; y.dupLay = lay; y.dupOff = lay == 4 ? p3 * 0.6 : 0; y.dupSpr = lay == 5 ? sp : 1;
+                    int RR = 1; const int* rows = frows(n, RR); const int R = lay == 0 ? RR : 1;
+                    int C = 1; if (lay == 0) for (int r = 0; r < R; r++) if (rows[r] > C) C = rows[r];
+                    const double cell = lay == 0 ? 2.0 / (R > C ? R : C) : 2.0 / n;
+                    int k = 0;
+                    for (int r = 0; r < R; r++) {
+                        const int m = lay == 0 ? rows[r] : n;
+                        for (int i = 0; i < m; i++, k++) {
+                            double cx = 0, cy = 0, h = 1; int par = k & 1;
+                            if (lay == 0) { cx = (i - (m - 1) / 2.0) * cell; cy = ((R - 1) / 2.0 - r) * cell; h = cell / 2; par = (r + i) & 1; }
+                            else if (lay == 1) { cx = (k - (n - 1) / 2.0) * cell; h = cell / 2; }
+                            else if (lay == 2) { cy = ((n - 1) / 2.0 - k) * cell; h = cell / 2; }
+                            else if (lay == 3) { const double a = M_PI / 2 - k * TAU / n; cx = 0.6 * std::cos(a); cy = 0.6 * std::sin(a); h = n <= 2 ? 0.4 : std::min(0.4, 0.6 * std::sin(M_PI / n)); }
+                            double z = 0;
+                            if (zm == 1) { const double a = ihash(k * 7919 + zi * 131 + 17) * 2 - 1, b2 = ihash(k * 7919 + (zi + 1) * 131 + 17) * 2 - 1; z = a + (b2 - a) * sstep(zf); }
+                            else if (zm == 2) z = std::sin(TAU * (zc / 4 - (double)k / n));
+                            else if (zm == 3) z = std::sin(TAU * (zc / 4 - std::sqrt(cx * cx + cy * cy) * 0.8));
+                            else if (zm == 4) z = (par ? 1 : -1) * std::sin(TAU * zc / 4);
+                            else if (zm == 5) z = std::sin(TAU * zc / 4);
+                            else if (zm == 6) { double d = std::fmod(zc - k, (double)n); if (d < 0) d += n; z = d < 1 ? std::sin(M_PI * d) : 0; }
+                            else if (zm == 7) { const double q = zc / 2 + ihash(k * 7919 + 5); z = std::fabs(std::sin(M_PI * q)) * 2 - 1; }
+                            const double zs = zm ? std::pow(2.0, 0.6 * z) : 1;
+                            y.dCx[k] = cx; y.dCy[k] = cy; y.dS[k] = (lay == 5 ? std::pow(sp, (double)k) : lay == 4 ? 1 : h * sp) * zs;
+                        }
+                    }
+                    if (zm) cyc = P[1] / 60 / 4;
+                    break;
+                }
                 case 2: y.fold = 1; y.drive = 1 + p1 * 7; y.thr = 0.2 + 0.8 * p2; y.fmix = p3; break;
                 case 3: { spun = true; const double r = (p1 * 2 - 1) * 2; if (run) y.spin[std::min(2, (int)std::floor(p2 * 3))] += r * TAU * dt; cyc = std::fabs(r); break; }
                 case 4: y.wob = p1 * 0.4; y.wobRate = p2 * 8; y.wobWaves = 1 + jsRound(p3 * 11); y.wobZ = (p4 * 2 - 1) * 0.4; if (N) y.wobT = y.sc[s]; cyc = p2 * 8; break;
@@ -549,8 +603,9 @@ private:
                 case 26: y.fxMask = std::min(5, std::max(0, (int)jsRound(p1 * 5))); y.fxMkI = p2 >= 0.5 ? 1 : 0; y.fxMkE = p3 >= 0.5 ? 1 : 0; y.fxMkS = p4 >= 0.5 ? 1 : 0; break;
                 case 25: y.z2N = 2 + (int)jsRound(p2 * 10); y.z2T = (p3 * 2 - 1) * 2; y.z2Ax = std::min(2, (int)std::floor(p4 * 3)); if (run) y.zph2 += (p1 * 2 - 1) * P[1] / 60 * dt; y.zph2 -= std::floor(y.zph2); cyc = std::fabs(p1 * 2 - 1) * P[1] / 60 / y.z2N; break;
                 case 24: {
-                    const double stepB = RATIO[(int)jsRound(p2 * 10)] * 4; const std::vector<int>& list = y.gsq[s]; const int mode = p1 < 1.0 / 3 ? 0 : p1 < 2.0 / 3 ? 1 : 2;
-                    const bool typed = mode == 0 && !list.empty(); const int per = typed ? (int)list.size() : 8;
+                    // Moves: 0 typed, 1 random, 2 knight, 3 diagonal, 4 rows, 5 columns, 6 vanish and reappear, 7 round the edge
+                    const double stepB = RATIO[(int)jsRound(p2 * 10)] * 4; const std::vector<int>& list = y.gsq[s]; const int mode = std::min(7, (int)std::floor(p1 * 8));
+                    const bool typed = mode == 0 && !list.empty(); const int per = typed ? (int)list.size() : mode == 3 ? 14 : mode == 4 || mode == 5 ? 64 : mode == 7 ? 28 : 8;
                     const double clock = N ? y.sbt[s] : beat, q = clock / stepB, kd = std::floor(q), f = q - kd; const long long k = (long long)kd;
                     int cur, prev;
                     if (typed) { const long long n = (long long)list.size(); cur = list[(size_t)(((k % n) + n) % n)]; prev = list[(size_t)((((k - 1) % n) + n) % n)]; }
@@ -566,9 +621,11 @@ private:
                             y.gkPv[s] = c0; y.gkSq[s] = pick; y.gkK[s] += 1;
                         }
                         cur = y.gkSq[s]; prev = k > 0 ? y.gkPv[s] : cur;
-                    } else { cur = (int)std::floor(ihash(kd * 31 + s * 7 + 11) * 64); prev = (int)std::floor(ihash((kd - 1) * 31 + s * 7 + 11) * 64); }
+                    } else if (mode >= 3 && mode != 6) { const int s0 = list.empty() ? 0 : list[0]; cur = gpSq(mode, k, s0); prev = gpSq(mode, k - 1, s0); }
+                    else { cur = (int)std::floor(ihash(kd * 31 + s * 7 + 11) * 64); prev = (int)std::floor(ihash((kd - 1) * 31 + s * 7 + 11) * 64); }
                     double g = 1;
-                    if (p3 > 0.01) { g = f / p3; g = g > 1 ? 1 : g; g = g * g * (3 - 2 * g); }
+                    if (mode == 6) { prev = cur; if (f < (p3 < 0.01 ? 0.25 : p3 > 0.9 ? 0.9 : p3)) y.hide = 1; }
+                    else if (p3 > 0.01) { g = f / p3; g = g > 1 ? 1 : g; g = g * g * (3 - 2 * g); }
                     const double cx = -0.875 + 0.25 * (cur & 7), cy = -0.875 + 0.25 * (cur >> 3), px = -0.875 + 0.25 * (prev & 7), py = -0.875 + 0.25 * (prev >> 3);
                     y.gpOn = 1; y.gx = px + (cx - px) * g; y.gy = py + (cy - py) * g; y.gs = 0.125 * (1 + 7 * p4);
                     cyc = P[1] / 60 / (stepB * per); break;
@@ -578,6 +635,36 @@ private:
                 case 19: y.grid = 1 + (int)jsRound(p1 * 4); y.gridS = 0.4 + 0.6 * p2; break;
                 case 20: y.flo = p1 * 0.6; y.floN = 1 + jsRound(p2 * 15); if (run) y.floPh += (p3 * 2 - 1) * 2 * dt; y.floPh -= std::floor(y.floPh); cyc = std::fabs(p3 * 2 - 1) * 2; break;
                 case 21: y.shx = (p1 * 2 - 1) * 1.5; y.shy = (p2 * 2 - 1) * 1.5; y.shz = (p3 * 2 - 1) * 1.5; break;
+                // Explode: the lines come apart and fly out, then back; Cycle 0 holds them apart
+                case 28: {
+                    const int ci = (int)jsRound(p3 * 11);
+                    y.exPat = std::min(3, (int)std::floor(p1 * 4)); y.exD = p2 >= 0.995 ? 4 : p2 * 2.5; y.exTb = p4 * 2;
+                    y.exN = std::max(8, std::min(64, (int)jsRound(y.n / 8.0)));
+                    if (!ci) y.exE = 1;
+                    else {
+                        const double cb = RATIO[ci - 1] * 4, q = (N ? y.sbt[s] : beat) / cb, ph = q - std::floor(q);
+                        y.exE = ph < 0.1 ? 0 : ph < 0.45 ? sstep((ph - 0.1) / 0.35) : ph < 0.6 ? 1 : ph < 0.95 ? 1 - sstep((ph - 0.6) / 0.35) : 0;
+                        cyc = P[1] / 60 / cb;
+                    }
+                    break;
+                }
+                // Cinematic: twelve moves on a tempo-synced cycle
+                case 29: {
+                    const double cb = RATIO[(int)jsRound(p2 * 10)] * 4, clk = N ? y.sbt[s] : beat, q = clk / cb, kq = std::floor(q), ph = q - kq, hold = p4 * 0.8;
+                    y.cin = 1 + std::min(11, (int)std::floor(p1 * 12)); y.cinPh = ph; y.cinK = (long long)kq; y.cinAm = p3; y.cinClk = clk;
+                    y.cinA = ph >= 1 - hold ? 1 : ph / (1 - hold);
+                    if (y.cin == 10) { const double st = std::floor(clk * 8); if (ihash(st * 31 + 7) < 0.3 * p3) y.hide = 1; }
+                    cyc = P[1] / 60 / cb;
+                    break;
+                }
+                // Polar warp: rows become rings, rings unroll into rows, or a tunnel
+                case 30: {
+                    y.pol = p1; y.polM = std::min(2, (int)std::floor(p2 * 3)); y.polTw = (p3 * 2 - 1) * 2;
+                    const double sp2 = (p4 * 2 - 1) * 1;
+                    if (run) { y.polRot += sp2 * TAU * P[1] / 60 * dt; if (y.polRot > 1e4 || y.polRot < -1e4) y.polRot = std::fmod(y.polRot, TAU); }
+                    cyc = std::fabs(sp2) * P[1] / 60;
+                    break;
+                }
                 case 17: {
                     const double vis = RATIO[(int)jsRound(p3 * 10)] * 4; const int k4 = (int)jsRound(p4 * 11); const double gap = k4 ? RATIO[k4 - 1] * 4 : 0, jc = vis + gap;
                     double ph = std::fmod(N ? y.sbt[s] : beat, 2 * jc); if (ph < 0) ph += 2 * jc;
@@ -606,7 +693,38 @@ private:
         int i0 = (int)f; if (i0 >= n) i0 = n - 1;
         const double fr = y.dots ? 0 : f - i0; int i1 = i0 + 1; if (i1 >= n) i1 = 0;
         const int a = i0 * 4, c = i1 * 4;
-        xf(y, tab[a] + ((double)tab[c] - tab[a]) * fr, tab[a + 1] + ((double)tab[c + 1] - tab[a + 1]) * fr, tab[a + 2] + ((double)tab[c + 2] - tab[a + 2]) * fr, u, t, y.dots ? 2 : tab[c + 3]);
+        double x = tab[a] + ((double)tab[c] - tab[a]) * fr, yy = tab[a + 1] + ((double)tab[c + 1] - tab[a + 1]) * fr, z = tab[a + 2] + ((double)tab[c + 2] - tab[a + 2]) * fr, bl = y.dots ? 2 : tab[c + 3];
+        // Explode: each piece of the outline moves as one; the pen lifts between pieces
+        if (y.exE > 0) {
+            const int ns = y.exN; const double fs = u * ns; int sg = (int)std::floor(fs); if (sg >= ns) sg = ns - 1;
+            int im = (int)std::floor((sg + 0.5) / ns * n); if (im >= n) im = n - 1;
+            const double mx = tab[im * 4], my = tab[im * 4 + 1], mz = tab[im * 4 + 2], hv = ihash(sg * 977 + 3), e = y.exE;
+            double dx, dy, dz;
+            if (y.exPat == 2) { dx = ihash(sg * 31 + 1) * 2 - 1; dy = ihash(sg * 31 + 2) * 2 - 1; dz = ihash(sg * 31 + 5) * 2 - 1; }
+            else if (y.exPat == 1) { const double m = std::max(std::fabs(mx), std::fabs(my)); if (m < 1e-4) { dx = hv * 2 - 1; dy = 0; } else { dx = mx / m; dy = my / m; } dz = 0; }
+            else { const double m = std::sqrt(mx * mx + my * my + mz * mz); if (m < 1e-4) { dx = hv * 2 - 1; dy = ihash(sg * 31 + 2) * 2 - 1; dz = 0; } else { dx = mx / m; dy = my / m; dz = mz / m; } }
+            const double k = y.exD * e * (0.6 + 0.8 * hv);
+            double ox = dx * k, oy = dy * k;
+            if (y.exPat == 3) { const double a2 = e * M_PI, c2 = std::cos(a2), s2 = std::sin(a2), q = ox * c2 - oy * s2; oy = ox * s2 + oy * c2; ox = q; }
+            if (y.exTb > 0) { const double a2 = y.exTb * TAU * e * (hv < 0.5 ? -1 : 1), c2 = std::cos(a2), s2 = std::sin(a2), rx = x - mx, ry = yy - my; x = mx + rx * c2 - ry * s2; yy = my + rx * s2 + ry * c2; }
+            x += ox; yy += oy; z += dz * k;
+            if (fs - sg < 0.04 + 1.5 * y.inc * ns) bl = 3;
+        }
+        // Cinematic laser etch: drawn up to the laser's point; the beam runs from there to the emitter
+        if (y.cin == 4 && y.cinA < 1) {
+            const double pr = y.cinA, bw = 0.05;
+            if (u > pr) {
+                if (u < pr + bw && pr < 0.98) {
+                    int j = (int)std::floor(pr * n); if (j >= n) j = n - 1;
+                    xf(y, tab[j * 4], tab[j * 4 + 1], tab[j * 4 + 2], pr, t, 0);
+                    const double w = (u - pr) / bw, ex = -0.95, ey = 0.95;
+                    o[0] = (float)(o[0] + (ex - o[0]) * w); o[1] = (float)(o[1] + (ey - o[1]) * w); o[2] = 0;
+                    return;
+                }
+                xf(y, x, yy, z, u, t, bl); o[2] = 3; return;
+            }
+        }
+        xf(y, x, yy, z, u, t, bl);
     }
     void xf(Layer& y, double x, double yy, double z, double u, double t, double bl) {
         if (y.wob > 0 || y.wobZ != 0) {
@@ -642,7 +760,7 @@ private:
             const double a = y.z2T * TAU * z2d, c = std::cos(a), s = std::sin(a);
             if (y.z2Ax == 0) { const double q = yy * c - z * s; z = yy * s + z * c; yy = q; } else if (y.z2Ax == 1) { const double q = x * c + z * s; z = z * c - x * s; x = q; } else { const double q = x * c - yy * s; yy = x * s + yy * c; x = q; }
         }
-        if (y.dupN > 1) { const long long kk = y.cyc % y.dupN; const double s = std::pow(y.dupSpr, (double)kk), d = y.dupOff * (kk - (y.dupN - 1) / 2.0); x = x * s + d; yy = yy * s + d * 0.6; z = z * s - d; }
+        if (y.dupN > 1 && y.dupLay >= 4) { const long long kk = y.cyc % y.dupN; const double s = y.dS[kk], d = y.dupOff * (kk - (y.dupN - 1) / 2.0); x = x * s + d; yy = yy * s + d * 0.6; z = z * s - d; }
         const float* m = y.m;
         double X = m[0] * x + m[1] * yy + m[2] * z + y.tx, Y = m[3] * x + m[4] * yy + m[5] * z + y.ty;
         const double Z = m[6] * x + m[7] * yy + m[8] * z + y.tz;
@@ -653,7 +771,17 @@ private:
         if (y.shx != 0 || y.shy != 0) { const double q = X + y.shx * Y; Y = Y + y.shy * X; X = q; }
         if (y.ball > 0) { const double r = std::sqrt(X * X + Y * Y) + 1e-9, q = r / y.ballR, k = q < 1 ? y.ballR * std::sin(q * 1.5707963267948966) / r : 1; X += (X * k - X) * y.ball; Y += (Y * k - Y) * y.ball; }
         if (y.flo > 0) { const double k = 1 + y.flo * std::sin(y.floN * std::atan2(Y, X) + TAU * y.floPh); X *= k; Y *= k; }
+        if (y.pol > 0) {
+            double nx, ny;
+            if (y.polM == 1) { double th = std::atan2(Y, X) + y.polRot; th -= TAU * std::floor((th + M_PI) / TAU); const double r = std::sqrt(X * X + Y * Y); nx = th / M_PI; ny = r * 2 - 1 + y.polTw * 0.25 * nx; }
+            else { const double v = (Y + 1) * 0.5, r = y.polM == 2 ? 0.04 * std::pow(25.0, v) : 0.12 + 0.88 * v, th = M_PI * X + y.polRot + y.polTw * M_PI * v; nx = r * std::cos(th); ny = r * std::sin(th); }
+            X += (nx - X) * y.pol; Y += (ny - Y) * y.pol;
+        }
         if (y.kal > 0) { const long long kk = y.cyc % y.kal; const double a = kk * TAU / y.kal, c = std::cos(a), s = std::sin(a); if (y.kalM && (kk & 1)) X = -X; const double q = X * c - Y * s; Y = X * s + Y * c; X = q; }
+        if (y.dupN > 1) {
+            if (y.dupLay < 4) { const long long kk = y.cyc % y.dupN; const double s = y.dS[kk]; X = X * s + y.dCx[kk]; Y = Y * s + y.dCy[kk]; }
+            if (u < 1.5 * y.inc) bl = 3;   // lift the pen as the beam jumps from one copy to the next
+        }
         if (y.grid > 1) { const int g = y.grid; const long long k = y.cyc % (g * g); const double sc = y.gridS / g; X = X * sc + ((k % g) + 0.5) * 2 / g - 1; Y = Y * sc + 1 - (std::floor((double)k / g) + 0.5) * 2 / g; }
         if (y.zN > 0) {
             const int nz = y.zN; const long long kz = y.cyc % nz; double dz = ((double)kz + y.zph) / nz; dz -= std::floor(dz);
@@ -674,6 +802,44 @@ private:
             }
         }
         if (y.gpOn) { X = X * y.gs + y.gx; Y = Y * y.gs + y.gy; }
+        if (y.cin > 0) {
+            const int m = y.cin; const double A = y.cinA, am = y.cinAm, ph = y.cinPh;
+            if (m <= 3) {
+                const double off = (m == 1 ? -2.4 : 2.4) * ph;
+                double v = (m == 3 ? Y : X) + off + 1.2; v -= 2.4 * std::floor(v / 2.4); v -= 1.2;
+                if (m == 3) Y = v; else X = v;
+                if (v > 1.02 || v < -1.02) bl = 3;
+            } else if (m == 5) {
+                const double g = std::sin(M_PI * A) * (0.3 + 0.7 * am), col = std::floor((X + 1) * 12), cx = (col + 0.5) / 12 - 1;
+                X += (cx - X) * g;
+                if (g > 0.02) {
+                    double f = ph * 3 + ihash(col * 17 + 3); f -= std::floor(f);
+                    double v = Y + 1.2 - g * 2.4 * (0.5 + 0.5 * ihash(col * 131 + 7)) * f; v -= 2.4 * std::floor(v / 2.4); Y = v - 1.2;
+                    if (ihash(std::floor(u * 900) + col * 7) < 0.45 * g || Y > 1.02 || Y < -1.02) bl = 3; else if (g > 0.15 && bl < 2) bl = 2;
+                }
+            } else if (m == 6) { if (Y < 1.05 - 2.2 * A) bl = 3; }
+            else if (m == 7) {
+                const double g = std::floor(y.cinClk * 4), sl = std::floor((Y + 1) * 10);
+                if (ihash(sl * 31 + g * 977) < 0.35 * am) X += (ihash(sl * 7 + g * 13) - 0.5) * 0.8 * am;
+            } else if (m == 8) {
+                const double g = (A < 0.8 ? A / 0.8 : 1 - (A - 0.8) / 0.2), st = 1 + g * g * am * 3 * ihash(std::floor(u * 512));
+                X *= st; Y *= st; if (X > 1.1 || X < -1.1 || Y > 1.1 || Y < -1.1) bl = 3;
+            } else if (m == 9) { if (std::sqrt(X * X + Y * Y) > A * 1.6) bl = 3; }
+            else if (m == 10) {
+                const double st = std::floor(y.cinClk * 8);
+                X += (ihash(st * 13 + 1) - 0.5) * 0.03 * am; Y += (ihash(st * 17 + 3) - 0.5) * 0.08 * am + 0.01 * am * std::sin(TAU * y.cinClk * 3);
+            } else if (m == 11) {
+                const double f = y.cinClk - std::floor(y.cinClk), bt = std::floor(y.cinClk), e = std::exp(-6 * f) * am * 0.12, w = std::sin(TAU * f * 7);
+                X += e * w * (ihash(bt * 31 + 1) * 2 - 1); Y += e * w * (ihash(bt * 31 + 2) * 2 - 1);
+            } else if (m == 12) {
+                double b2 = A, h;
+                if (b2 < 1 / 2.75) h = 7.5625 * b2 * b2;
+                else if (b2 < 2 / 2.75) { b2 -= 1.5 / 2.75; h = 7.5625 * b2 * b2 + 0.75; }
+                else if (b2 < 2.5 / 2.75) { b2 -= 2.25 / 2.75; h = 7.5625 * b2 * b2 + 0.9375; }
+                else { b2 -= 2.625 / 2.75; h = 7.5625 * b2 * b2 + 0.984375; }
+                Y += (1 - h) * 2.4 * (0.3 + 0.7 * am); if (Y > 1.05) bl = 3;
+            }
+        }
         if (y.pulse != 1) { X *= y.pulse; Y *= y.pulse; }
         if (y.fold) {
             const double th = y.thr, q = 4 * th;
