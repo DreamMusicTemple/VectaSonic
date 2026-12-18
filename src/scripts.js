@@ -2721,6 +2721,396 @@ vec2 point(float t) {
 }
 ` }
   ] },
+  { cat: 'Fractals, attractors and warps', items: [
+    { name: 'Fractal generator', desc: 'Recursive geometry: every line is replaced by a smaller copy of the same bent line, level after level, and the bend slowly changes so the fractal morphs.', code: `// Fractal generator: each segment is replaced by four smaller ones, bent by the angle, for as many levels as Depth.
+// At 60 degrees it is the Koch snowflake; other angles give spikes, squares and lace. Sides closes it into a ring.
+slider depth(1, 6, 4);
+slider angle(10, 88, 60);      // the bend, in degrees
+slider morph(0, 30, 6);        // how far the bend swings, in degrees
+slider rate(0, 2, 0.25);       // swings per beat
+slider sides(1, 6, 3);
+slider spin(-1, 1, 0.05);      // turns per beat
+float a = 1;
+float n = 3;
+void frame() { a = (angle + morph * sin(TAU * beat * rate / 4)) * PI / 180; n = floor(sides + 0.5); copies = n; }
+vec2 point(float t) {
+  float s = t / TAU;
+  float l = 1 / (2 + 2 * cos(a));
+  vec2 pos = vec2(0, 0);
+  float ang = 0;
+  float sc = 1;
+  for (int i = 0; i < 6; i++) {
+    if (i < floor(depth + 0.5)) {
+      float d = min(3, floor(s * 4));
+      s = s * 4 - d;
+      vec2 st = vec2(0, 0);
+      float da = 0;
+      if (d > 0.5) { st = vec2(l, 0); da = a; }
+      if (d > 1.5) { st = vec2(l + l * cos(a), l * sin(a)); da = 0 - a; }
+      if (d > 2.5) { st = vec2(1 - l, 0); da = 0; }
+      pos = pos + rot(st, ang) * sc;
+      ang = ang + da;
+      sc = sc * l;
+    }
+  }
+  pos = pos + rot(vec2(sc * s, 0), ang);
+  if (n < 1.5) { return vec2(pos.x * 1.8 - 0.9, pos.y * 1.8 - 0.3); }
+  /* a ring of n sides, each side one fractal edge, bending outward */
+  float k = copy;
+  float r = 0.5 / sin(PI / n);
+  float c0 = PI / 2 - k * TAU / n;
+  float c1 = PI / 2 - (k + 1) * TAU / n;
+  vec2 v0 = vec2(r * cos(c0), r * sin(c0));
+  vec2 e = vec2(r * cos(c1), r * sin(c1)) - v0;
+  vec2 q = v0 + e * pos.x + vec2(e.y, 0 - e.x) * pos.y;
+  return rot(q, TAU * beat * spin / 4) * (1.3 / (r + 0.3));
+}
+` },
+    { name: 'Attractor', desc: 'Strange attractors traced live: Lorenz, Rossler, Aizawa, Thomas and Halvorsen. The trail flows along the attractor as it is drawn.', code: `// Attractor: a strange attractor, solved step by step as the beam draws it. The start of the trail flows along the
+// attractor over time, so the whole shape slides and shimmers. Kind: 0 Lorenz, 1 Rossler, 2 Aizawa, 3 Thomas, 4 Halvorsen.
+slider kind(0, 4, 0);
+slider length(0.2, 1, 0.7);    // how much of the attractor is drawn
+slider flow(0, 4, 1);          // how fast the trail flows along it
+slider size(0.3, 1.5, 0.9);
+float hx = 0.1; float hy = 0; float hz = 0;     // the start of the trail, moving along the attractor
+float x = 0; float y = 0; float z = 0;
+float K = 0;
+vec3 step3(vec3 p, float h) {
+  vec3 d = vec3(0, 0, 0);
+  if (K < 0.5) { d = vec3(10 * (p.y - p.x), p.x * (28 - p.z) - p.y, p.x * p.y - 8 / 3 * p.z); }
+  else if (K < 1.5) { d = vec3(0 - p.y - p.z, p.x + 0.2 * p.y, 0.2 + p.z * (p.x - 5.7)); }
+  else if (K < 2.5) { d = vec3((p.z - 0.7) * p.x - 3.5 * p.y, 3.5 * p.x + (p.z - 0.7) * p.y, 0.6 + 0.95 * p.z - p.z * p.z * p.z / 3 - (p.x * p.x + p.y * p.y) * (1 + 0.25 * p.z) + 0.1 * p.z * p.x * p.x * p.x); }
+  else if (K < 3.5) { d = vec3(sin(p.y) - 0.19 * p.x, sin(p.z) - 0.19 * p.y, sin(p.x) - 0.19 * p.z); }
+  else { d = vec3(0 - 1.89 * p.x - 4 * p.y - 4 * p.z - p.y * p.y, 0 - 1.89 * p.y - 4 * p.z - 4 * p.x - p.z * p.z, 0 - 1.89 * p.z - 4 * p.x - 4 * p.y - p.x * p.x); }
+  return p + d * h;
+}
+float hstep() { if (K < 0.5) return 0.006; if (K < 1.5) return 0.03; if (K < 2.5) return 0.012; if (K < 3.5) return 0.1; return 0.005; }
+vec3 view(vec3 p) {
+  if (K < 0.5) return vec3(p.x / 24, (p.z - 25) / 24, p.y / 24);
+  if (K < 1.5) return vec3(p.x / 13, p.y / 13, (p.z - 4) / 13);
+  if (K < 2.5) return vec3(p.x / 1.6, (p.z - 0.6) / 1.6, p.y / 1.6);
+  if (K < 3.5) return vec3(p.x / 4.5, p.y / 4.5, p.z / 4.5);
+  return vec3(p.x / 11 + 0.35, p.y / 11 + 0.35, p.z / 11 + 0.35);
+}
+void frame() {
+  float k2 = floor(kind + 0.5);
+  if (k2 != K) { K = k2; hx = 0.1; hy = 0; hz = 0; if (K > 0.5 && K < 2.5) { hx = 0.1; hy = 0.1; hz = 0.1; } if (K > 3.5) { hx = -1.48; hy = -1.51; hz = 2.04; } }
+  vec3 p = vec3(hx, hy, hz);
+  float m = floor(flow * dt * 60 + 0.5);
+  for (int i = 0; i < 240; i++) { if (i < m) { p = step3(p, hstep()); } }
+  if (abs(p.x) + abs(p.y) + abs(p.z) > 500) { p = vec3(0.1, 0.1, 0.1); }
+  hx = p.x; hy = p.y; hz = p.z;
+}
+vec3 point(float t) {
+  if (t < 0.000001) { x = hx; y = hy; z = hz; }
+  vec3 p = vec3(x, y, z);
+  float m = floor(length * 6 + 0.5);
+  for (int i = 0; i < 6; i++) { if (i < m) { p = step3(p, hstep()); } }
+  x = p.x; y = p.y; z = p.z;
+  return view(p) * size;
+}
+` },
+    { name: 'Dimensional fold', obj: 'Flower of life', desc: 'Folds the layer\'s flat object along creases into 3D, like paper being folded and unfolded. Use it on any shape or stack it on a script.', code: `// Dimensional fold: folds the layer's own object along a vertical and a horizontal crease into 3D, and unfolds it again.
+// Turn the layer (Rotate X and Y) to see the depth. Works on any shape, or stacked on top of a script.
+slider fold(0, 1, 0.8);        // how far it folds: 1 is a right angle
+slider rate(0, 2, 0.25);       // folds per beat
+slider creases(1, 4, 2);       // 1 folds left and right only, 2 also top and bottom, 3 and 4 add diagonal creases
+slider bulge(0, 1, 0.3);       // curves the folded parts like a shell
+float a = 0;
+void frame() { a = fold * (0.5 - 0.5 * cos(TAU * beat * rate / 4)) * PI / 2; }
+vec3 warp(vec3 p, float u) {
+  vec3 q = p;
+  if (q.x > 0) { q = vec3(q.x * cos(a), q.y, q.z - q.x * sin(a)); }
+  else { q = vec3(q.x * cos(a), q.y, q.z + q.x * sin(a)); }
+  if (creases > 1.5) {
+    float b = a * 0.8;
+    if (q.y > 0) { q = vec3(q.x, q.y * cos(b), q.z - q.y * sin(b)); }
+  }
+  if (creases > 2.5) { float d = (q.x + q.y) * 0.7071; if (d > 0.3) { q = q + vec3(0, 0, 0 - (d - 0.3) * sin(a) * 0.8); } }
+  if (creases > 3.5) { float e = (q.y - q.x) * 0.7071; if (e > 0.3) { q = q + vec3(0, 0, 0 - (e - 0.3) * sin(a) * 0.8); } }
+  q.z = q.z - bulge * sin(a) * (q.x * q.x + q.y * q.y) * 0.5;
+  return q;
+}
+` },
+    { name: 'Quantum drift', obj: 'Rose', desc: 'Every point wanders on its own smooth random path, then the whole object snaps back into place on the beat, like a wave collapsing.', code: `// Quantum drift: each point of the layer's object drifts on its own smooth random path. On every Collapse the drift
+// drops to nothing and builds up again. Amount sets how far points stray; Grain sets how many neighbours move together.
+slider amount(0, 0.6, 0.15);
+slider rate(0, 4, 0.8);        // how fast the paths wander
+slider grain(4, 400, 60);      // more grain: neighbouring points move more independently
+slider collapse(0, 8, 1);      // beats between collapses, 0 for none
+slider depth(0, 1, 0.5);       // share of the drift that goes into depth
+float g = 1;
+void frame() { g = 1; if (collapse > 0.05) { float f = fract(beat / collapse); g = smoothstep(0, 0.6, f); } }
+vec3 warp(vec3 p, float u) {
+  float s = u * grain;
+  float w = time * rate;
+  float dx = noise(s + w * 1.3) * 2 - 1;
+  float dy = noise(s + 37.1 + w * 1.1) * 2 - 1;
+  float dz = noise(s + 91.7 + w * 0.9) * 2 - 1;
+  return p + vec3(dx, dy, dz * depth) * amount * g;
+}
+` },
+    { name: 'Harmonic resonator', obj: 'Circle', desc: 'Adds rings of harmonics to the object: it ripples outward with the 1st to 8th harmonics, which beat against each other as they move.', code: `// Harmonic resonator: the object swells and pinches along its outline with a stack of harmonics (1x, 2x, 3x ...),
+// each weaker than the last and moving at its own speed, so they beat against each other like a resonating string.
+slider amount(0, 0.5, 0.12);
+slider harmonics(1, 8, 5);
+slider base(1, 24, 6);         // waves round the outline for the first harmonic
+slider drift(-2, 2, 0.3);      // how fast the harmonics travel
+slider depth(0, 1, 0.4);       // some of the resonance goes into depth
+vec3 warp(vec3 p, float u) {
+  float s = 0;
+  float zs = 0;
+  for (int k = 1; k < 9; k++) {
+    if (k < harmonics + 0.5) {
+      float ph = TAU * (base * k * u) + time * drift * k * 1.7;
+      s = s + sin(ph) / k;
+      zs = zs + cos(ph * 0.5) / k;
+    }
+  }
+  return vec3(p.x * (1 + amount * s), p.y * (1 + amount * s), p.z + depth * amount * zs);
+}
+` },
+    { name: 'Feedback tunnel', desc: 'Nested copies of a polygon, each smaller and turned, zooming toward you without end, like a camera pointed at its own screen.', code: `// Feedback tunnel: a polygon inside a polygon inside a polygon ... each copy smaller and turned a little, and the
+// whole stack zooms toward you for ever, like a camera filming its own screen.
+slider sides(3, 8, 4);
+slider copies_(4, 24, 14);     // nested copies
+slider twist(-1, 1, 0.12);     // turn from one copy to the next, in turns
+slider speed(-2, 2, 0.5);      // copies per beat toward you
+slider wobble(0, 0.4, 0.1);    // the centre drifts, so the tunnel bends
+float n = 14;
+float sd = 4;
+void frame() { n = floor(copies_ + 0.5); copies = n; sd = floor(sides + 0.5); }
+vec2 point(float t) {
+  float d = fract((copy + beat * speed) / n);
+  float sc = 0.02 * pow(1.6 / 0.02, d);
+  float k = floor(t / TAU * sd);
+  float f = t / TAU * sd - k;
+  float a0 = TAU * k / sd + PI / 2;
+  float a1 = TAU * (k + 1) / sd + PI / 2;
+  vec2 p = vec2(cos(a0), sin(a0)) * (1 - f) + vec2(cos(a1), sin(a1)) * f;
+  p = rot(p, TAU * twist * (n - d * n));
+  vec2 c = vec2(sin(time * 0.7 + d * 3), cos(time * 0.5 + d * 2)) * wobble * (1 - d);
+  if (d < 0.05 || sc > 1.5) { pen = 0; }
+  return p * sc + c;
+}
+` },
+    { name: 'Particle emitter', desc: 'An emitter sends a stream of particles along a wave path: sine, Lissajous, spiral or circle. They spread as they age and fade at the end.', code: `// Particle emitter: particles leave the emitter one after another and ride along a wave path, spreading as they go.
+// Path: 0 sine wave, 1 Lissajous, 2 spiral out, 3 circle.
+slider path(0, 3, 0);
+slider rate(0.05, 2, 0.4);     // how fast particles travel, in path lengths per beat
+slider spread(0, 0.5, 0.12);   // how far they scatter as they age
+slider waves(0.5, 6, 2);
+slider swing(0, 2, 0.5);       // the path itself sways
+void frame() { dotted = 1; }
+vec2 route(float a, float i) {
+  float P = floor(path + 0.5);
+  if (P < 0.5) return vec2(a * 2 - 1, 0.55 * sin(TAU * waves * a + time * swing * 2));
+  if (P < 1.5) return vec2(0.8 * sin(TAU * a * waves * 0.5 + time * swing), 0.8 * sin(TAU * a * waves * 0.75));
+  if (P < 2.5) return rot(vec2(a * 0.95, 0), TAU * waves * a + time * swing);
+  return rot(vec2(0.75, 0), TAU * a + time * swing);
+}
+vec2 point(float t) {
+  float i = floor(t / TAU * 2048);
+  float age = fract(beat * rate + hash(i * 1.37));
+  vec2 p = route(age, i);
+  vec2 jit = vec2(hash(i * 3.1) - 0.5, hash(i * 7.7) - 0.5) * spread * 2 * age;
+  if (age > 0.92 && hash(i * 9.3) < (age - 0.92) * 12) { pen = 0; }
+  return p + jit;
+}
+` },
+    { name: 'Fractal zoom', desc: 'Zooms for ever into a pattern that repeats inside itself: each polygon holds a smaller, turned copy at its centre and smaller ones at its corners.', code: `// Fractal zoom: a polygon with a smaller turned copy inside it, and small copies at its corners, repeating inside
+// one another. The camera keeps zooming in; because every level looks like the next, the zoom never ends.
+slider sides(3, 8, 6);
+slider levels(4, 16, 10);
+slider shrink(0.3, 0.8, 0.55);  // size of each level against the one before
+slider twist(-1, 1, 0.08);      // turn between levels, in turns
+slider speed(0, 2, 0.4);        // levels per beat
+slider corners(0, 1, 1);        // draw the small corner copies
+float n = 10;
+float sd = 6;
+void frame() { n = floor(levels + 0.5); copies = n * 2; sd = floor(sides + 0.5); }
+vec2 poly(float f) {
+  float k = floor(f * sd);
+  float g = f * sd - k;
+  float a0 = TAU * k / sd + PI / 2;
+  float a1 = TAU * (k + 1) / sd + PI / 2;
+  return vec2(cos(a0), sin(a0)) * (1 - g) + vec2(cos(a1), sin(a1)) * g;
+}
+vec2 point(float t) {
+  float lv = mod(copy, n);
+  float d = lv + fract(beat * speed);
+  float sc = 1.6 * pow(shrink, d - 1);
+  float ang = TAU * twist * d;
+  float f = t / TAU;
+  if (copy < n) {
+    if (sc > 2.5 || sc < 0.01) { pen = 0; }
+    return rot(poly(f), ang) * sc;
+  }
+  /* corner copies: one small polygon on each corner of the level */
+  if (corners < 0.5) { pen = 0; return vec2(0, 0); }
+  float c = floor(f * sd);
+  float g = f * sd - c;
+  float ac = TAU * c / sd + PI / 2;
+  vec2 cc = vec2(cos(ac), sin(ac));
+  vec2 q = cc + poly(g) * (1 - shrink) * 0.5;
+  if (sc > 2.5 || sc < 0.02) { pen = 0; }
+  return rot(q, ang) * sc;
+}
+` }
+  ] },
+  { cat: 'Flight and objects', items: [
+    { name: 'Trench flight', desc: 'Flying fast down a deep trench: wall frames and gratings rush past, fighters weave ahead, and lasers fire on the beat. Part chooses what this layer draws, so three layers can colour the scene.', code: `// Trench flight: flying down a deep trench between high walls. Frames and gratings rush past, two fighters weave
+// ahead and lasers fire on the beat. Part: 0 everything, 1 the trench, 2 fighters and lasers, 3 the cockpit.
+// Everything moves with the beat, so three layers running this with Part 1, 2 and 3 stay in step in three colours.
+slider part(0, 3, 0);
+slider speed(0.5, 6, 2.5);     // frames passed per beat
+slider frames(4, 18, 12);
+slider gratings(0, 1, 0.3);    // share of frames that carry a grating
+slider sway(0, 0.6, 0.25);
+slider fire(0, 1, 1);          // lasers on the beat
+float n = 12;
+float trip = 0;
+float cx = 0;
+float roll = 0;
+float P = 0;
+void frame() {
+  P = floor(part + 0.5); n = floor(frames + 0.5);
+  copies = P < 0.5 ? n + 5 : P < 1.5 ? n + 1 : P < 2.5 ? 3 : 1;
+  trip = beat * speed; cx = sway * sin(beat * 0.6); roll = sway * 0.25 * sin(beat * 0.6 + 1.2);
+}
+vec2 see(vec3 q) {
+  float z = max(0.1, q.z);
+  if (q.z < 0.1) { pen = 0; }
+  return rot(vec2((q.x - cx) / z, (q.y + 0.1) / z) * 0.9, roll);
+}
+/* a point on a polyline of corners, u from 0 to 1 */
+vec2 trench(float u) {
+  /* the four long edges: top left, floor left, floor right, top right; the pen lifts between them */
+  float k = floor(u * 4); float f = u * 4 - k; float x = k < 1.5 ? -1 : 1; float y = (k < 0.5 || k > 2.5) ? 0.7 : -0.7;
+  if (f < 0.04) { pen = 0; }
+  return see(vec3(x, y, 0.55 + f * 14));
+}
+vec2 rib(float u, float i) {
+  float z = (i + 1 - fract(trip)) * 14 / n;
+  float id = i + floor(trip);
+  float k = u * 3; vec3 q = vec3(-1, 0.7, z);
+  if (k < 1) { q = vec3(-1, 0.7 - k * 1.4, z); } else if (k < 2) { q = vec3(-1 + (k - 1) * 2, -0.7, z); } else { q = vec3(1, -0.7 + (k - 2) * 1.4, z); }
+  if (hash(id * 3.7) < gratings && u > 0.5) {
+    /* a grating across part of the trench: a box with two bars */
+    float g = (u - 0.5) * 2 * 4; float gk = floor(g); float gf = g - gk; float top = 0.2 + 0.4 * hash(id * 1.9);
+    float y0 = gk < 0.5 ? top : gk < 1.5 ? top - 0.35 : gk < 2.5 ? top - 0.7 : top;
+    q = vec3(-1 + gf * 2, y0, z);
+    if (gk > 2.5) { q = vec3(1 - gf * 2, top - 0.7 * gf, z); }
+    if (gf < 0.03 || z < 0.55) { pen = 0; }
+    return see(q);
+  }
+  if (z < 0.55) { pen = 0; }
+  return see(q);
+}
+vec2 fighter(float u, float i) {
+  /* an original delta fighter seen from behind: swept wings, a raised tail fin and twin engines */
+  float t2 = beat * 0.5 + i * 2.1;
+  vec3 c = vec3(0.45 * sin(t2 * 1.3) + cx * 0.5, 0.15 * sin(t2 * 1.7 + i), 3 + 1.2 * sin(t2 * 0.7) + i * 1.5);
+  float k = u * 9; float j = floor(k); float f = k - j; vec2 a = vec2(0, 0); vec2 b = vec2(0, 0);
+  if (j < 1) { a = vec2(-0.5, -0.05); b = vec2(0, 0.06); } else if (j < 2) { a = vec2(0, 0.06); b = vec2(0.5, -0.05); }
+  else if (j < 3) { a = vec2(0.5, -0.05); b = vec2(0.12, -0.08); } else if (j < 4) { a = vec2(0.12, -0.08); b = vec2(-0.12, -0.08); }
+  else if (j < 5) { a = vec2(-0.12, -0.08); b = vec2(-0.5, -0.05); } else if (j < 6) { a = vec2(0, 0.06); b = vec2(0, 0.3); }
+  else if (j < 7) { a = vec2(0, 0.3); b = vec2(-0.06, 0.04); } else if (j < 8) { a = rot(vec2(0.06, 0), f * TAU) + vec2(-0.12, -0.04); b = a; }
+  else { a = rot(vec2(0.06, 0), f * TAU) + vec2(0.12, -0.04); b = a; }
+  vec2 p = a + (b - a) * f;
+  if ((j > 6.5 && f < 0.05) || (j > 4.5 && j < 5.5 && f < 0.02)) { pen = 0; }
+  return see(c + vec3(p.x * 0.9, p.y * 0.9, 0));
+}
+vec2 laser(float u) {
+  float fb = fract(beat * 2);
+  if (fire < 0.5 || fb > 0.35) { pen = 0; return vec2(0, -1); }
+  float side = u < 0.5 ? -1 : 1; float f = fract(u * 2);
+  vec2 a = vec2(side * 0.85, -0.85);
+  vec2 b = see(vec3(0.45 * sin((beat * 0.5) * 1.3) + cx * 0.5, 0.15 * sin(beat * 0.85), 3 + 1.2 * sin(beat * 0.35)));
+  pen = 1;
+  float s = fb / 0.35;
+  if (f < 0.04 || f < s * 0.6) { pen = 0; }
+  return a + (b - a) * f;
+}
+vec2 cockpit(float u) {
+  float k = u * 6; float j = floor(k); float f = k - j; vec2 a = vec2(-0.9, -1); vec2 b = vec2(-0.5, -0.82);
+  if (j > 0.5) { a = vec2(-0.5, -0.82); b = vec2(0.5, -0.82); } if (j > 1.5) { a = vec2(0.5, -0.82); b = vec2(0.9, -1); }
+  if (j > 2.5) { a = vec2(-0.18, -0.82); b = vec2(-0.1, -0.72); } if (j > 3.5) { a = vec2(-0.1, -0.72); b = vec2(0.1, -0.72); } if (j > 4.5) { a = vec2(0.1, -0.72); b = vec2(0.18, -0.82); }
+  if (j > 2.5 && j < 3.5 && f < 0.05) { pen = 0; }
+  return a + (b - a) * f;
+}
+vec2 point(float t) {
+  float u = t / TAU;
+  if (P < 0.5) {
+    if (copy < 0.5) return trench(u);
+    if (copy < n + 0.5) return rib(u, copy - 1);
+    if (copy < n + 2.5) return fighter(u, copy - n - 1);
+    if (copy < n + 3.5) return laser(u);
+    return cockpit(u);
+  }
+  if (P < 1.5) { if (copy < 0.5) return trench(u); return rib(u, copy - 1); }
+  if (P < 2.5) { if (copy < 1.5) return fighter(u, copy); return laser(u); }
+  return cockpit(u);
+}
+` },
+    { name: 'Tesseract', desc: 'A four-dimensional cube turning through the fourth dimension: the inner cube swells out through the outer one and turns inside out.', code: `// Tesseract: the 4D cube. Its 16 corners and 32 edges turn in the XW and YW planes and are seen in perspective
+// from the fourth dimension, so the inner cube grows out through the outer one, again and again.
+slider speedXW(-1, 1, 0.25);   // turns per beat in the XW plane
+slider speedYW(-1, 1, 0.1);
+slider distance(1.5, 5, 2.6);  // how far the eye sits along W: closer is more distorted
+slider size(0.2, 1, 0.5);
+float axw = 0; float ayw = 0;
+void frame() { copies = 32; axw = TAU * beat * speedXW / 4; ayw = TAU * beat * speedYW / 4; }
+float bit(float m, float i) { return mod(floor(m / pow(2, i)), 2); }
+vec3 corner(float v) {
+  float x = bit(v, 0) * 2 - 1; float y = bit(v, 1) * 2 - 1; float z = bit(v, 2) * 2 - 1; float w = bit(v, 3) * 2 - 1;
+  float x2 = x * cos(axw) - w * sin(axw); float w2 = x * sin(axw) + w * cos(axw);
+  float y2 = y * cos(ayw) - w2 * sin(ayw); float w3 = y * sin(ayw) + w2 * cos(ayw);
+  float k = 1 / (distance - w3);
+  return vec3(x2, y2, z) * k * size * 2;
+}
+vec3 point(float t) {
+  float e = copy;
+  float d = floor(e / 8); float j = mod(e, 8);
+  float p2 = pow(2, d);
+  float lo = mod(j, p2); float hi = floor(j / p2);
+  float v = hi * p2 * 2 + lo;
+  vec3 a = corner(v); vec3 b = corner(v + p2);
+  return a + (b - a) * (t / TAU);
+}
+` },
+    { name: 'Cube unfolding', desc: 'A cube opens out in 3D into a flat cross of six squares, then folds itself shut again.', code: `// Cube unfolding: the four sides fall open on their hinges and the lid swings down with the last side, so the cube
+// lies flat as a cross of six squares, then folds shut again. Turn the layer to watch it in 3D.
+slider seconds(1, 16, 6);      // one full open and close
+slider hold(0, 0.6, 0.2);      // time resting closed and open
+slider open(0, 1, 0);          // with Auto at 0, sets how far it is open
+slider auto(0, 1, 1);
+slider size(0.2, 0.9, 0.4);
+float a = 0;
+float kopen = 0;
+void frame() {
+  copies = 6;
+  float k = open;
+  if (auto > 0.5) { float s = tri(time / seconds); k = smoothstep(hold * 0.5, 1 - hold * 0.5, s); }
+  kopen = k; a = (1 - k) * PI / 2;
+}
+vec3 point(float t) {
+  float q = t / TAU * 4; float g = floor(q); float f = q - g;
+  vec2 sv = vec2(-0.5 + f, 0);
+  if (g > 0.5) { sv = vec2(0.5, f); } if (g > 1.5) { sv = vec2(0.5 - f, 1); } if (g > 2.5) { sv = vec2(-0.5, 1 - f); }
+  float s = sv.x; float v = sv.y;
+  float c = cos(a); float sn = sin(a);
+  vec3 p = vec3(s, v - 0.5, 0);
+  if (copy > 0.5 && copy < 1.5) { p = vec3(s, 0.5 + v * c, 0 - v * sn); }
+  if (copy > 1.5 && copy < 2.5) { p = vec3(s, -0.5 - v * c, 0 - v * sn); }
+  if (copy > 2.5 && copy < 3.5) { p = vec3(-0.5 - v * c, s, 0 - v * sn); }
+  if (copy > 3.5 && copy < 4.5) { p = vec3(0.5 + v * c, s, 0 - v * sn); }
+  if (copy > 4.5) { vec3 e = vec3(s, -0.5 - c, 0 - sn); p = e + vec3(0, 0 - cos(2 * a), 0 - sin(2 * a)) * v; }
+  /* keep it centred: the closed cube's middle, or the middle of the flat cross */
+  return (p - vec3(0, -0.5 * kopen, -0.5 * (1 - kopen))) * size * 1.1;
+}
+` }
+  ] },
   { cat: 'Fly-through', items: [
     { name: 'Fly-through', obj: 'Torus (mesh)', desc: 'Copies of any object or mesh come out of the distance one after another, tumbling, growing in at the back and dissolving at the front. Choose the object, or stack it on your own script.', code: `// Fly-through: copies of the layer's own object come out of the distance one after another, tumbling as they come.
 // New copies grow in at the back and dissolve at the front. Works on any object or mesh: choose one for the layer,

@@ -152,6 +152,17 @@ var Shapes = (function () {
   def('Infinity', 'Basics', function () { curve(function (t) { return [Math.sin(t), Math.sin(2 * t) * 0.5]; }, 200); });
 
   /* solids */
+  /* Tesseract: the 4D cube, turned a little in the XW and YW planes and seen in perspective from the fourth dimension */
+  def('Tesseract', 'Solids', function () {
+    var ax = 0.35, ay = 0.25;
+    function c4(v) {
+      var x = v & 1 ? 1 : -1, y = v & 2 ? 1 : -1, z = v & 4 ? 1 : -1, w = v & 8 ? 1 : -1;
+      var x2 = x * Math.cos(ax) - w * Math.sin(ax), w2 = x * Math.sin(ax) + w * Math.cos(ax);
+      var y2 = y * Math.cos(ay) - w2 * Math.sin(ay), w3 = y * Math.sin(ay) + w2 * Math.cos(ay), k = 1.2 / (2.6 - w3);
+      return [x2 * k, y2 * k, z * k];
+    }
+    for (var v = 0; v < 16; v++) for (var d = 0; d < 4; d++) if (!(v & (1 << d))) line(c4(v), c4(v | (1 << d)));
+  }, -0.5, 0.3);
   def('Tetrahedron', 'Solids', function () { solid([[1, 1, 1], [1, -1, -1], [-1, 1, -1], [-1, -1, 1]]); }, -0.4, 0.3);
   def('Cube', 'Solids', function () { solid(perms(1, 1, 1)); }, -0.6, 0.35);
   def('Octahedron', 'Solids', function () { solid(perms(1, 0, 0)); }, -0.5, 0.3);
@@ -236,6 +247,31 @@ var Shapes = (function () {
       box([s * 0.1, -0.92, 0.05], 0.07, 0.05, 0.2);
     });
   }, -0.5, 0.12);
+  /* Wire head: a human head as a fine grid of rings and meridians, like a scanned wireframe: brow, eye sockets, nose,
+     cheekbones, lips, chin and jaw are pressed into an egg-shaped skull, with ears and a neck */
+  def('Wire head', 'Figures and creatures', function () {
+    function g(d) { return Math.exp(-d * d); }
+    function sm(x) { x = Math.max(0, Math.min(1, x)); return x * x * (3 - 2 * x); }
+    /* the skull and jaw as half-width, front depth and back depth at each height, then the face pressed into the front */
+    function hp(y, lon) {
+      var cap = y > 0.35 ? Math.sqrt(Math.max(0, 1 - Math.pow((y - 0.35) / 0.62, 2))) : 1, jw = sm((-0.05 - y) / 0.8);
+      var bot = y < -0.78 ? Math.sqrt(Math.max(0, 1 - Math.pow((-0.78 - y) / 0.14, 2))) : 1;
+      var W = (0.6 - 0.2 * jw) * cap * bot, F = (0.62 - 0.06 * jw) * cap * bot, B = (0.8 - 0.55 * sm((-0.05 - y) / 0.55)) * cap * bot;
+      var sn = Math.sin(lon), cs = Math.cos(lon), x = W * sn, z = (cs > 0 ? F : B) * cs;
+      var fr = cs > 0 ? cs * cs : 0, ax = Math.abs(x);
+      var np = sm((0.18 - y) / 0.4), nose = (0.03 + 0.17 * np) * (y > -0.27 ? 1 : g((y + 0.27) / 0.04)) * g(x / (0.06 + 0.07 * np));
+      var face = nose - 0.08 * g((ax - 0.23) / 0.11) * g((y - 0.11) / 0.07) + 0.035 * g(ax / 0.4) * g((y - 0.24) / 0.05)
+        + 0.05 * g((ax - 0.34) / 0.1) * g((y + 0.04) / 0.08) + 0.045 * g(x / 0.16) * g((y + 0.37) / 0.035)
+        + 0.04 * g(x / 0.14) * g((y + 0.47) / 0.035) - 0.03 * g(x / 0.17) * g((y + 0.42) / 0.015) + 0.05 * g(x / 0.15) * g((y + 0.68) / 0.08);
+      return [x, y, z + face * fr];
+    }
+    var secs = [], NR = 32, NM = 44, r, k;
+    for (r = 0; r <= NR; r++) { var y = -0.9 + 1.85 * r / NR, ring = []; for (k = 0; k < NM; k++) ring.push(hp(y, k / NM * TAU)); secs.push(ring); }
+    loft(secs, true);
+    var neck = []; for (r = 0; r < 4; r++) { var yy = -0.55 - r * 0.17, rg = []; for (k = 0; k < NM / 2; k++) { var t = k / (NM / 2) * TAU; rg.push([0.25 * Math.sin(t), yy, -0.1 + 0.27 * Math.cos(t)]); } neck.push(rg); }
+    loft(neck, true);
+    [-1, 1].forEach(function (sd) { loop([sd * 0.6, 0.06, -0.08], Z, Y, 0.11, 0.19, 14); loop([sd * 0.62, 0.05, -0.07], Z, Y, 0.055, 0.1, 10); });
+  }, -0.55, 0.12);
   def('Snake', 'Figures and creatures', function () {
     var pts = [], rad = [];
     for (var i = 0; i <= 44; i++) {
@@ -420,6 +456,16 @@ var Shapes = (function () {
     for (var k = 0; k < 3; k++) { var a = k * TAU / 3 + 0.5, c = Math.cos(a), s = Math.sin(a); poly([[0.3, -0.55], [0.78, -0.95], [0.72, -0.5], [0.33, -0.05]].map(function (q) { return [q[0] * c, q[1], q[0] * s]; })); }
     loop([0, 0.28, 0.325], X, Y, 0.09, 0.09, 10); loop([0, 0, 0.34], X, Y, 0.09, 0.09, 10); loop([0, 0.5, 0], X, Z, 0.27, 0.27, 12);
   }, -0.4, 0.15);
+  /* an original fighter: long nose, cranked delta wings, two canted fins, a bubble canopy and twin engines */
+  def('Delta fighter', 'Vehicles and sci-fi', function () {
+    lathe([[0.01, 1], [0.07, 0.8], [0.12, 0.5], [0.14, 0.1], [0.15, -0.4], [0.13, -0.7]], 10);
+    poly([[0.12, 0, 0.35], [0.95, 0, -0.45], [0.95, 0, -0.62], [0.14, 0, -0.55]]);
+    poly([[-0.12, 0, 0.35], [-0.95, 0, -0.45], [-0.95, 0, -0.62], [-0.14, 0, -0.55]]);
+    poly([[0.1, 0.08, -0.3], [0.3, 0.48, -0.62], [0.32, 0.48, -0.76], [0.12, 0.08, -0.7]]);
+    poly([[-0.1, 0.08, -0.3], [-0.3, 0.48, -0.62], [-0.32, 0.48, -0.76], [-0.12, 0.08, -0.7]]);
+    ell([0, 0.11, 0.42], 0.07, 0.07, 0.2);
+    tube([0.09, -0.05, -0.5], [0.09, -0.05, -0.8], 0.07, 0.06, 8); tube([-0.09, -0.05, -0.5], [-0.09, -0.05, -0.8], 0.07, 0.06, 8);
+  }, -0.7, 0.4);
   def('Ray gun', 'Vehicles and sci-fi', function () {
     sweep([[0, 0, -0.5], [0, 0, -0.3], [0, 0, 0], [0, 0, 0.25], [0, 0, 0.45], [0, 0, 0.75], [0, 0, 0.8]], [0.08, 0.2, 0.24, 0.14, 0.09, 0.07, 0.02], 10);
     loop([0, 0, 0.5], X, Y, 0.2, 0.2, 14); loop([0, 0, 0.6], X, Y, 0.16, 0.16, 12); loop([0, 0, 0.7], X, Y, 0.12, 0.12, 10);

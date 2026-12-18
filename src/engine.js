@@ -413,10 +413,25 @@ function VSEngineFactory() {
   /* ---------- engine ---------- */
   /* effect auto-sweep: for each effect type, the zero point of each of its four parameters (-1 = not swept).
      With a slot's Speed above zero, swept parameters travel from the zero point to the set value and back. */
-  const FZ = [null, [-1, 0, 1, -1], [0, 1, -1, -1], [0.5, -1, -1, -1], [0, -1, -1, -1], [0, -1, -1, -1], [1, -1, -1, -1], [0, -1, -1, -1], [0.5, -1, -1, -1], [0.5, -1, -1, -1],
+  const FZ = [null, [-1, -1, 1, -1], [0, 1, -1, -1], [0.5, -1, -1, -1], [0, -1, -1, -1], [0, -1, -1, -1], [1, -1, -1, -1], [0, -1, -1, -1], [0.5, -1, -1, -1], [0.5, -1, -1, -1],
     [0, 0, -1, -1], [0, -1, -1, -1], [0, -1, -1, -1], [0, -1, -1, -1], [0, -1, -1, -1], [0, 1, -1, -1], [0.5, -1, -1, -1], [0.5, -1, -1, -1],
-    [0, -1, -1, -1], [-1, -1, -1, -1], [0, -1, -1, -1], [0.5, 0.5, -1, -1], [0, -1, -1, -1], [0.5, -1, 0, -1], [-1, -1, -1, -1], [0.5, -1, 0.5, -1], [-1, -1, -1, -1], [0.5, -1, 0.5, -1]];
+    [0, -1, -1, -1], [-1, -1, -1, -1], [0, -1, -1, -1], [0.5, 0.5, -1, -1], [0, -1, -1, -1], [0.5, -1, 0, -1], [-1, -1, -1, -1], [0.5, -1, 0.5, -1], [-1, -1, -1, -1], [0.5, -1, 0.5, -1],
+    [-1, 0, -1, -1], [-1, -1, 0, -1], [0, -1, 0.5, -1]];
   const FR = [1, 0.618, 0.382, 0.5];
+  /* Duplicate formations: copies per row, top row first (2 side by side, 2 x 2, two rows of four, 3 x 3, 4 x 4; odd counts in triangles) */
+  const FROWS = [[1], [1], [2], [1, 2], [2, 2], [2, 3], [3, 3], [3, 4], [4, 4], [3, 3, 3], [1, 2, 3, 4], [3, 4, 4], [4, 4, 4], [3, 5, 5], [4, 5, 5], [1, 2, 3, 4, 5], [4, 4, 4, 4]];
+  /* the Grid position square for step k in the moving patterns: 3 diagonal, 4 rows, 5 columns, 7 around the edge (s0 = start square) */
+  function gpSq(mode, k, s0) {
+    if (mode === 3) { const tf = ((s0 & 7) + k) % 14, tr = ((s0 >> 3) + k) % 14, f = (tf + 14) % 14, r = (tr + 14) % 14; return (f < 8 ? f : 14 - f) + (r < 8 ? r : 14 - r) * 8; }
+    if (mode === 4) { const i = (((s0 + k) % 64) + 64) % 64, r = i >> 3, f = i & 7; return (r & 1 ? 7 - f : f) + r * 8; }
+    if (mode === 5) { const i = ((((s0 & 7) * 8 + (s0 >> 3) + k) % 64) + 64) % 64, c = i >> 3, r = i & 7; return c + (c & 1 ? 7 - r : r) * 8; }
+    const f0 = s0 & 7, r0 = s0 >> 3;
+    let st = 0;   /* where the start square sits on the edge path, a1 right to h1, up to h8, left to a8, down to a2 */
+    if (r0 === 0) st = f0; else if (f0 === 7) st = 7 + r0; else if (r0 === 7) st = 14 + (7 - f0); else if (f0 === 0) st = 21 + (7 - r0);
+    const i = (((st + k) % 28) + 28) % 28;
+    if (i < 7) return i; if (i < 14) return 7 + (i - 7) * 8; if (i < 21) return (7 - (i - 14)) + 56; return (7 - (i - 21)) * 8;
+  }
+  function sstep(x) { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
   /* tempo-synced lengths for the Jump effect, in bars */
   const RATIO = [1 / 32, 1 / 16, 1 / 8, 1 / 4, 1 / 2, 1, 2, 4, 8, 16, 32];
   /* effect loops (parameters 30 to 61, one per slot): 0 means for ever */
@@ -450,6 +465,10 @@ function VSEngineFactory() {
         lsig: new Int32Array(8).fill(-1), lc: new Float64Array(8), ldone: new Uint8Array(8), sc: new Float64Array(8), sbt: new Float64Array(8),
         gsq: [[], [], [], [], [], [], [], []], gkK: new Float64Array(8), gkSq: new Int32Array(8), gkPv: new Int32Array(8), gkS0: new Int32Array(8).fill(-1),
         z2N: 0, z2T: 0, z2Ax: 1, zph2: 0, flyN: 0, flyS: 0, flyF: 0, flyPh: 0, gpOn: 0, gx: 0, gy: 0, gs: 1, wobZ: 0, wobT: -1, bendAx: 0, shz: 0,
+        /* Duplicate: layout, and each copy's centre and scale (Z zoom included), worked out once per block */
+        dupLay: 0, dCx: new Float64Array(16), dCy: new Float64Array(16), dS: new Float64Array(16),
+        /* Explode, Cinematic, Polar warp */
+        exE: 0, exPat: 0, exD: 0, exTb: 0, exN: 8, cin: 0, cinA: 0, cinPh: 0, cinK: 0, cinAm: 0, cinClk: 0, pol: 0, polM: 0, polTw: 0, polRot: 0,
         /* masks: this layer's outline (256 points, recorded as it is drawn) and its inside, as a 128 x 128 map */
         mk: new Float32Array(512), mkGrid: new Uint8Array(16384), mkAge: 1e9, mkOn: 0, mkT: -1, mkInv: 0, mkEdge: 0, mkShow: 1,
         fxMask: -1, fxMkI: 0, fxMkE: 0, fxMkS: 1, smkT: -1, smkI: 0, smkE: 0, smkS: 1
@@ -702,12 +721,12 @@ function VSEngineFactory() {
       L.act = P[b + 16] >= 0.5 ? 0 : anySolo ? (P[b + 17] >= 0.5 ? 1 : 0) : 1;
       L.tx = P[b + 4]; L.ty = P[b + 5]; L.tz = P[b + 6];
       L.dupN = 1; L.dupOff = 0; L.dupSpr = 1; L.fold = 0; L.wob = 0; L.crush = 0; L.trLen = 1;
-      L.kal = 0; L.tw = 0; L.bend = 0; L.rip = 0; L.pulse = 1; L.jit = 0; L.sm = 1; L.dash = 0; L.fish = 0; L.hide = 0; L.ball = 0; L.grid = 0; L.flo = 0; L.shx = 0; L.shy = 0; L.strA = 0; L.zN = 0; L.z2N = 0; L.flyN = 0; L.gpOn = 0; L.wobZ = 0; L.wobT = -1; L.bendAx = 0; L.shz = 0; L.fxMask = -1;
+      L.kal = 0; L.tw = 0; L.bend = 0; L.rip = 0; L.pulse = 1; L.jit = 0; L.sm = 1; L.dash = 0; L.fish = 0; L.hide = 0; L.ball = 0; L.grid = 0; L.flo = 0; L.shx = 0; L.shy = 0; L.strA = 0; L.zN = 0; L.z2N = 0; L.flyN = 0; L.gpOn = 0; L.wobZ = 0; L.wobT = -1; L.bendAx = 0; L.shz = 0; L.fxMask = -1; L.exE = 0; L.cin = 0; L.pol = 0;
       L.onn = P[b + 97] >= 0.5 ? 1 : 0;
       let spun = false;
       for (let s = 0; s < 8; s++) {
         const o = b + 20 + s * 5, type = Math.round(P[o]);
-        if (!type || P[o + 1] < 0.5 || type > 27) { L.fph[s] = 0; continue; }
+        if (!type || P[o + 1] < 0.5 || type > 30) { L.fph[s] = 0; continue; }
         /* Loops: how many times the effect's motion runs before it rests (0 = for ever). Counting restarts when the
            effect or its loop setting changes, and whenever the timeline starts playing. */
         const li = (b - 100) / 100, nIdx = Math.max(0, Math.min(6, Math.round(P[30 + li * 8 + s]))), N = LOOPN[nIdx], sig = type * 16 + nIdx;
@@ -724,7 +743,40 @@ function VSEngineFactory() {
           if (z[2] >= 0) p3 = z[2] + (p3 - z[2]) * (0.5 - 0.5 * Math.cos(TAU * ph * FR[2]));
         } else L.fph[s] = 0;
         switch (type) {
-          case 1: L.dupN = 1 + Math.round(p1 * 7); L.dupOff = p2 * 0.6; L.dupSpr = 0.3 + 0.7 * p3; break;
+          /* Duplicate: Count (1 to 16), Layout (0 formation, 1 row, 2 column, 3 ring, 4 diagonal, 5 nested), Spacing, Z motion.
+             The first four lay copies side by side on the screen; diagonal and nested keep the earlier 3D placement. */
+          case 1: {
+            const n = 1 + Math.round(p1 * 15), lay = Math.min(5, Math.floor(p2 * 6)), zm = Math.min(7, Math.floor(p4 * 8)), sp = 0.3 + 0.7 * p3;
+            const zc = N ? L.sbt[s] : this.beat, zi = Math.floor(zc), zf = zc - zi;
+            L.dupN = n; L.dupLay = lay; L.dupOff = lay === 4 ? p3 * 0.6 : 0; L.dupSpr = lay === 5 ? sp : 1;
+            const rows = FROWS[n], R = lay === 0 ? rows.length : 1;
+            let C = 1; if (lay === 0) for (let r = 0; r < R; r++) if (rows[r] > C) C = rows[r];
+            const cell = lay === 0 ? 2 / (R > C ? R : C) : 2 / n;
+            let k = 0;
+            for (let r = 0; r < R; r++) {
+              const m = lay === 0 ? rows[r] : n;
+              for (let i = 0; i < m; i++, k++) {
+                let cx = 0, cy = 0, h = 1, par = k & 1;
+                if (lay === 0) { cx = (i - (m - 1) / 2) * cell; cy = ((R - 1) / 2 - r) * cell; h = cell / 2; par = (r + i) & 1; }
+                else if (lay === 1) { cx = (k - (n - 1) / 2) * cell; h = cell / 2; }
+                else if (lay === 2) { cy = ((n - 1) / 2 - k) * cell; h = cell / 2; }
+                else if (lay === 3) { const a = Math.PI / 2 - k * TAU / n; cx = 0.6 * Math.cos(a); cy = 0.6 * Math.sin(a); h = n <= 2 ? 0.4 : Math.min(0.4, 0.6 * Math.sin(Math.PI / n)); }
+                /* Z motion: each copy comes toward you (bigger) and goes back (smaller) on its own, in time with the tempo */
+                let z = 0;
+                if (zm === 1) { const a = ihash(k * 7919 + zi * 131 + 17) * 2 - 1, b2 = ihash(k * 7919 + (zi + 1) * 131 + 17) * 2 - 1; z = a + (b2 - a) * sstep(zf); }
+                else if (zm === 2) z = Math.sin(TAU * (zc / 4 - k / n));
+                else if (zm === 3) z = Math.sin(TAU * (zc / 4 - Math.sqrt(cx * cx + cy * cy) * 0.8));
+                else if (zm === 4) z = (par ? 1 : -1) * Math.sin(TAU * zc / 4);
+                else if (zm === 5) z = Math.sin(TAU * zc / 4);
+                else if (zm === 6) { let d = (zc - k) % n; if (d < 0) d += n; z = d < 1 ? Math.sin(Math.PI * d) : 0; }
+                else if (zm === 7) { const q = zc / 2 + ihash(k * 7919 + 5); z = Math.abs(Math.sin(Math.PI * q)) * 2 - 1; }
+                const zs = zm ? Math.pow(2, 0.6 * z) : 1;
+                L.dCx[k] = cx; L.dCy[k] = cy; L.dS[k] = (lay === 5 ? Math.pow(sp, k) : lay === 4 ? 1 : h * sp) * zs;
+              }
+            }
+            if (zm) cyc = P[1] / 60 / 4;
+            break;
+          }
           case 2: L.fold = 1; L.drive = 1 + p1 * 7; L.thr = 0.2 + 0.8 * p2; L.fmix = p3; break;
           case 3: { spun = true; const r = (p1 * 2 - 1) * 2; if (run) L.spin[Math.min(2, Math.floor(p2 * 3))] += r * TAU * dt; cyc = Math.abs(r); break; }
           case 4: L.wob = p1 * 0.4; L.wobRate = p2 * 8; L.wobWaves = 1 + Math.round(p3 * 11); L.wobZ = (p4 * 2 - 1) * 0.4; if (N) L.wobT = L.sc[s]; cyc = p2 * 8; break;
@@ -756,8 +808,10 @@ function VSEngineFactory() {
           case 25: L.z2N = 2 + Math.round(p2 * 10); L.z2T = (p3 * 2 - 1) * 2; L.z2Ax = Math.min(2, Math.floor(p4 * 3)); if (run) L.zph2 += (p1 * 2 - 1) * P[1] / 60 * dt; L.zph2 -= Math.floor(L.zph2); cyc = Math.abs(p1 * 2 - 1) * P[1] / 60 / L.z2N; break;
           /* Grid position: an invisible 8 x 8 board; the object moves from square to square, one move per step */
           case 24: {
-            const stepB = RATIO[Math.round(p2 * 10)] * 4, list = L.gsq[s], mode = p1 < 1 / 3 ? 0 : p1 < 2 / 3 ? 1 : 2;
-            const typed = mode === 0 && list.length > 0, per = typed ? list.length : 8;
+            /* Moves: 0 typed squares, 1 random, 2 knight, 3 diagonal (bounces off the edges), 4 row by row, 5 column by column,
+               6 vanish and reappear on a random square, 7 round the edge of the board */
+            const stepB = RATIO[Math.round(p2 * 10)] * 4, list = L.gsq[s], mode = Math.min(7, Math.floor(p1 * 8));
+            const typed = mode === 0 && list.length > 0, per = typed ? list.length : mode === 3 ? 14 : mode === 4 || mode === 5 ? 64 : mode === 7 ? 28 : 8;
             const clock = N ? L.sbt[s] : this.beat, q = clock / stepB, k = Math.floor(q), f = q - k;
             let cur, prev;
             if (typed) { const n = list.length; cur = list[((k % n) + n) % n]; prev = list[(((k - 1) % n) + n) % n]; }
@@ -773,9 +827,11 @@ function VSEngineFactory() {
                 L.gkPv[s] = c0; L.gkSq[s] = pick; L.gkK[s]++;
               }
               cur = L.gkSq[s]; prev = k > 0 ? L.gkPv[s] : cur;
-            } else { cur = Math.floor(ihash(k * 31 + s * 7 + 11) * 64); prev = Math.floor(ihash((k - 1) * 31 + s * 7 + 11) * 64); }
+            } else if (mode >= 3 && mode !== 6) { const s0 = list.length ? list[0] : 0; cur = gpSq(mode, k, s0); prev = gpSq(mode, k - 1, s0); }
+            else { cur = Math.floor(ihash(k * 31 + s * 7 + 11) * 64); prev = Math.floor(ihash((k - 1) * 31 + s * 7 + 11) * 64); }
             let g = 1;
-            if (p3 > 0.01) { g = f / p3; g = g > 1 ? 1 : g; g = g * g * (3 - 2 * g); }
+            if (mode === 6) { prev = cur; if (f < (p3 < 0.01 ? 0.25 : p3 > 0.9 ? 0.9 : p3)) L.hide = 1; }
+            else if (p3 > 0.01) { g = f / p3; g = g > 1 ? 1 : g; g = g * g * (3 - 2 * g); }
             const cx = -0.875 + 0.25 * (cur & 7), cy = -0.875 + 0.25 * (cur >> 3), px = -0.875 + 0.25 * (prev & 7), py = -0.875 + 0.25 * (prev >> 3);
             L.gpOn = 1; L.gx = px + (cx - px) * g; L.gy = py + (cy - py) * g; L.gs = 0.125 * (1 + 7 * p4);
             cyc = P[1] / 60 / (stepB * per); break;
@@ -785,6 +841,38 @@ function VSEngineFactory() {
           case 19: L.grid = 1 + Math.round(p1 * 4); L.gridS = 0.4 + 0.6 * p2; break;
           case 20: L.flo = p1 * 0.6; L.floN = 1 + Math.round(p2 * 15); if (run) L.floPh += (p3 * 2 - 1) * 2 * dt; L.floPh -= Math.floor(L.floPh); cyc = Math.abs(p3 * 2 - 1) * 2; break;
           case 21: L.shx = (p1 * 2 - 1) * 1.5; L.shy = (p2 * 2 - 1) * 1.5; L.shz = (p3 * 2 - 1) * 1.5; break;
+          /* Explode: the object's lines come apart and fly out (radial, square, random or spiral), then fly back.
+             Distance 100% sends them off screen. Cycle Held keeps them apart. */
+          case 28: {
+            const ci = Math.round(p3 * 11);
+            L.exPat = Math.min(3, Math.floor(p1 * 4)); L.exD = p2 >= 0.995 ? 4 : p2 * 2.5; L.exTb = p4 * 2;
+            L.exN = Math.max(8, Math.min(64, Math.round(L.n / 8)));
+            if (!ci) L.exE = 1;
+            else {
+              const cb = RATIO[ci - 1] * 4, q = (N ? L.sbt[s] : this.beat) / cb, ph = q - Math.floor(q);
+              L.exE = ph < 0.1 ? 0 : ph < 0.45 ? sstep((ph - 0.1) / 0.35) : ph < 0.6 ? 1 : ph < 0.95 ? 1 - sstep((ph - 0.6) / 0.35) : 0;
+              cyc = P[1] / 60 / cb;
+            }
+            break;
+          }
+          /* Cinematic: one of twelve moves, on a tempo-synced cycle. Amount sets how strong; Hold is the share of the cycle
+             spent at rest, fully formed (for the reveals). */
+          case 29: {
+            const cb = RATIO[Math.round(p2 * 10)] * 4, clk = N ? L.sbt[s] : this.beat, q = clk / cb, k = Math.floor(q), ph = q - k, hold = p4 * 0.8;
+            L.cin = 1 + Math.min(11, Math.floor(p1 * 12)); L.cinPh = ph; L.cinK = k; L.cinAm = p3; L.cinClk = clk;
+            L.cinA = ph >= 1 - hold ? 1 : ph / (1 - hold);
+            if (L.cin === 10) { const st = Math.floor(clk * 8); if (ihash(st * 31 + 7) < 0.3 * p3) L.hide = 1; }
+            cyc = P[1] / 60 / cb;
+            break;
+          }
+          /* Polar warp: bends the picture round a centre (rows become rings), unrolls rings into rows, or makes a tunnel */
+          case 30: {
+            L.pol = p1; L.polM = Math.min(2, Math.floor(p2 * 3)); L.polTw = (p3 * 2 - 1) * 2;
+            const sp2 = (p4 * 2 - 1) * 1;
+            if (run) { L.polRot += sp2 * TAU * P[1] / 60 * dt; if (L.polRot > 1e4 || L.polRot < -1e4) L.polRot %= TAU; }
+            cyc = Math.abs(sp2) * P[1] / 60;
+            break;
+          }
           case 17: {
             /* Jump: the object shows at its own place, vanishes, shows at the second place, vanishes, and repeats; both times are tempo-synced */
             const vis = RATIO[Math.round(p3 * 10)] * 4, k4 = Math.round(p4 * 11), gap = k4 ? RATIO[k4 - 1] * 4 : 0, jc = vis + gap;
@@ -816,7 +904,38 @@ function VSEngineFactory() {
       let i0 = f | 0; if (i0 >= n) i0 = n - 1;
       const fr = L.dots ? 0 : f - i0; let i1 = i0 + 1; if (i1 >= n) i1 = 0;
       const a = i0 * 4, c = i1 * 4;
-      this.xf(L, tab[a] + (tab[c] - tab[a]) * fr, tab[a + 1] + (tab[c + 1] - tab[a + 1]) * fr, tab[a + 2] + (tab[c + 2] - tab[a + 2]) * fr, u, t, L.dots ? 2 : tab[c + 3]);
+      let x = tab[a] + (tab[c] - tab[a]) * fr, y = tab[a + 1] + (tab[c + 1] - tab[a + 1]) * fr, z = tab[a + 2] + (tab[c + 2] - tab[a + 2]) * fr, bl = L.dots ? 2 : tab[c + 3];
+      /* Explode: each piece of the outline (a run of the table) moves as one; the pen lifts between pieces */
+      if (L.exE > 0) {
+        const ns = L.exN, fs = u * ns; let sg = Math.floor(fs); if (sg >= ns) sg = ns - 1;
+        let im = Math.floor((sg + 0.5) / ns * n); if (im >= n) im = n - 1;
+        const mx = tab[im * 4], my = tab[im * 4 + 1], mz = tab[im * 4 + 2], hv = ihash(sg * 977 + 3), e = L.exE;
+        let dx, dy, dz;
+        if (L.exPat === 2) { dx = ihash(sg * 31 + 1) * 2 - 1; dy = ihash(sg * 31 + 2) * 2 - 1; dz = ihash(sg * 31 + 5) * 2 - 1; }
+        else if (L.exPat === 1) { const m = Math.max(Math.abs(mx), Math.abs(my)); if (m < 1e-4) { dx = hv * 2 - 1; dy = 0; } else { dx = mx / m; dy = my / m; } dz = 0; }
+        else { const m = Math.sqrt(mx * mx + my * my + mz * mz); if (m < 1e-4) { dx = hv * 2 - 1; dy = ihash(sg * 31 + 2) * 2 - 1; dz = 0; } else { dx = mx / m; dy = my / m; dz = mz / m; } }
+        const k = L.exD * e * (0.6 + 0.8 * hv);
+        let ox = dx * k, oy = dy * k;
+        if (L.exPat === 3) { const a2 = e * Math.PI, c2 = Math.cos(a2), s2 = Math.sin(a2), q = ox * c2 - oy * s2; oy = ox * s2 + oy * c2; ox = q; }
+        if (L.exTb > 0) { const a2 = L.exTb * TAU * e * (hv < 0.5 ? -1 : 1), c2 = Math.cos(a2), s2 = Math.sin(a2), rx = x - mx, ry = y - my; x = mx + rx * c2 - ry * s2; y = my + rx * s2 + ry * c2; }
+        x += ox; y += oy; z += dz * k;
+        if (fs - sg < 0.04 + 1.5 * L.inc * ns) bl = 3;
+      }
+      /* Cinematic laser etch: the outline is drawn up to the laser's point, and the beam runs from there to the emitter */
+      if (L.cin === 4 && L.cinA < 1) {
+        const pr = L.cinA, bw = 0.05;
+        if (u > pr) {
+          if (u < pr + bw && pr < 0.98) {
+            let j = Math.floor(pr * n); if (j >= n) j = n - 1;
+            this.xf(L, tab[j * 4], tab[j * 4 + 1], tab[j * 4 + 2], pr, t, 0);
+            const w = (u - pr) / bw, o = this.o, ex = -0.95, ey = 0.95;
+            o[0] = o[0] + (ex - o[0]) * w; o[1] = o[1] + (ey - o[1]) * w; o[2] = 0;
+            return;
+          }
+          this.xf(L, x, y, z, u, t, bl); this.o[2] = 3; return;
+        }
+      }
+      this.xf(L, x, y, z, u, t, bl);
     }
     xf(L, x, y, z, u, t, bl) {
       if (L.wob > 0 || L.wobZ !== 0) {
@@ -854,8 +973,8 @@ function VSEngineFactory() {
         const a = L.z2T * TAU * z2d, c = Math.cos(a), s = Math.sin(a);
         if (L.z2Ax === 0) { const q = y * c - z * s; z = y * s + z * c; y = q; } else if (L.z2Ax === 1) { const q = x * c + z * s; z = z * c - x * s; x = q; } else { const q = x * c - y * s; y = x * s + y * c; x = q; }
       }
-      if (L.dupN > 1) {
-        const k = L.cyc % L.dupN, s = Math.pow(L.dupSpr, k), d = L.dupOff * (k - (L.dupN - 1) / 2);
+      if (L.dupN > 1 && L.dupLay >= 4) {
+        const k = L.cyc % L.dupN, s = L.dS[k], d = L.dupOff * (k - (L.dupN - 1) / 2);
         x = x * s + d; y = y * s + d * 0.6; z = z * s - d;
       }
       const m = L.m;
@@ -870,10 +989,21 @@ function VSEngineFactory() {
       if (L.ball > 0) { const r = Math.sqrt(X * X + Y * Y) + 1e-9, q = r / L.ballR, k = q < 1 ? L.ballR * Math.sin(q * 1.5707963267948966) / r : 1; X += (X * k - X) * L.ball; Y += (Y * k - Y) * L.ball; }
       /* Flower: the outline swells and pinches in petals around the centre */
       if (L.flo > 0) { const k = 1 + L.flo * Math.sin(L.floN * Math.atan2(Y, X) + TAU * L.floPh); X *= k; Y *= k; }
+      if (L.pol > 0) {
+        let nx, ny;
+        if (L.polM === 1) { let th = Math.atan2(Y, X) + L.polRot; th -= TAU * Math.floor((th + Math.PI) / TAU); const r = Math.sqrt(X * X + Y * Y); nx = th / Math.PI; ny = r * 2 - 1 + L.polTw * 0.25 * nx; }
+        else { const v = (Y + 1) * 0.5, r = L.polM === 2 ? 0.04 * Math.pow(25, v) : 0.12 + 0.88 * v, th = Math.PI * X + L.polRot + L.polTw * Math.PI * v; nx = r * Math.cos(th); ny = r * Math.sin(th); }
+        X += (nx - X) * L.pol; Y += (ny - Y) * L.pol;
+      }
       if (L.kal > 0) {
         const k = L.cyc % L.kal, a = k * TAU / L.kal, c = Math.cos(a), s = Math.sin(a);
         if (L.kalM && (k & 1)) X = -X;
         const q = X * c - Y * s; Y = X * s + Y * c; X = q;
+      }
+      if (L.dupN > 1) {
+        if (L.dupLay < 4) { const k = L.cyc % L.dupN, s = L.dS[k]; X = X * s + L.dCx[k]; Y = Y * s + L.dCy[k]; }
+        /* lift the pen as the beam jumps from one copy to the next */
+        if (u < 1.5 * L.inc) bl = 3;
       }
       /* Grid: the picture is drawn once in every cell of an N by N grid, one cell per pass */
       if (L.grid > 1) { const g = L.grid, k = L.cyc % (g * g), s = L.gridS / g; X = X * s + ((k % g) + 0.5) * 2 / g - 1; Y = Y * s + 1 - (Math.floor(k / g) + 0.5) * 2 / g; }
@@ -896,6 +1026,47 @@ function VSEngineFactory() {
         }
       }
       if (L.gpOn) { X = X * L.gs + L.gx; Y = Y * L.gs + L.gy; }
+      if (L.cin > 0) {
+        const m = L.cin, A = L.cinA, am = L.cinAm, ph = L.cinPh;
+        if (m <= 3) {
+          /* wrap: leaves one side and comes back in at the other, the pen lifted off screen */
+          const off = (m === 1 ? -2.4 : 2.4) * ph;
+          let v = (m === 3 ? Y : X) + off + 1.2; v -= 2.4 * Math.floor(v / 2.4); v -= 1.2;
+          if (m === 3) Y = v; else X = v;
+          if (v > 1.02 || v < -1.02) bl = 3;
+        } else if (m === 5) {
+          /* code rain: the picture melts into falling columns of dots and forms again */
+          const g = Math.sin(Math.PI * A) * (0.3 + 0.7 * am), col = Math.floor((X + 1) * 12), cx = (col + 0.5) / 12 - 1;
+          X += (cx - X) * g;
+          if (g > 0.02) {
+            let f = ph * 3 + ihash(col * 17 + 3); f -= Math.floor(f);
+            let v = Y + 1.2 - g * 2.4 * (0.5 + 0.5 * ihash(col * 131 + 7)) * f; v -= 2.4 * Math.floor(v / 2.4); Y = v - 1.2;
+            if (ihash(Math.floor(u * 900) + col * 7) < 0.45 * g || Y > 1.02 || Y < -1.02) bl = 3; else if (g > 0.15 && bl < 2) bl = 2;
+          }
+        } else if (m === 6) { if (Y < 1.05 - 2.2 * A) bl = 3; }
+        else if (m === 7) {
+          const g = Math.floor(L.cinClk * 4), sl = Math.floor((Y + 1) * 10);
+          if (ihash(sl * 31 + g * 977) < 0.35 * am) X += (ihash(sl * 7 + g * 13) - 0.5) * 0.8 * am;
+        } else if (m === 8) {
+          const g = (A < 0.8 ? A / 0.8 : 1 - (A - 0.8) / 0.2), st = 1 + g * g * am * 3 * ihash(Math.floor(u * 512));
+          X *= st; Y *= st; if (X > 1.1 || X < -1.1 || Y > 1.1 || Y < -1.1) bl = 3;
+        } else if (m === 9) { if (Math.sqrt(X * X + Y * Y) > A * 1.6) bl = 3; }
+        else if (m === 10) {
+          const st = Math.floor(L.cinClk * 8);
+          X += (ihash(st * 13 + 1) - 0.5) * 0.03 * am; Y += (ihash(st * 17 + 3) - 0.5) * 0.08 * am + 0.01 * am * Math.sin(TAU * L.cinClk * 3);
+        } else if (m === 11) {
+          const f = L.cinClk - Math.floor(L.cinClk), bt = Math.floor(L.cinClk), e = Math.exp(-6 * f) * am * 0.12, w = Math.sin(TAU * f * 7);
+          X += e * w * (ihash(bt * 31 + 1) * 2 - 1); Y += e * w * (ihash(bt * 31 + 2) * 2 - 1);
+        } else if (m === 12) {
+          /* drop in from above and bounce to rest */
+          let b2 = A, h;
+          if (b2 < 1 / 2.75) h = 7.5625 * b2 * b2;
+          else if (b2 < 2 / 2.75) { b2 -= 1.5 / 2.75; h = 7.5625 * b2 * b2 + 0.75; }
+          else if (b2 < 2.5 / 2.75) { b2 -= 2.25 / 2.75; h = 7.5625 * b2 * b2 + 0.9375; }
+          else { b2 -= 2.625 / 2.75; h = 7.5625 * b2 * b2 + 0.984375; }
+          Y += (1 - h) * 2.4 * (0.3 + 0.7 * am); if (Y > 1.05) bl = 3;
+        }
+      }
       if (L.pulse !== 1) { X *= L.pulse; Y *= L.pulse; }
       if (L.fold) {
         const th = L.thr, q = 4 * th;
