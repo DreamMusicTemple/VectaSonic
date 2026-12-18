@@ -168,7 +168,7 @@ final class VSAudioUnitTests: XCTestCase {
     private func scopeBlocks(_ unit: VSAudioUnit, mask: UInt32) -> (Int, Int) {
         var n = 0
         let b64 = unit.takeScopeFrames(withMask: mask, count: &n)
-        return (n, Data(base64Encoded: b64)?.count ?? -1)
+        return (n, b64.flatMap { Data(base64Encoded: $0) }?.count ?? 0)
     }
 
     /// Reading 60 times a second (the display rate) collects every block the engine made: no part of the signal is lost.
