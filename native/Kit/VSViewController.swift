@@ -151,7 +151,15 @@ public final class VSViewController: AUViewController, AUAudioUnitFactory, WKScr
         let mb = kr == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : -1
         let native = String(format: "app cpu %.0f%% (all threads), memory %.0f MB, blocks made %lu delivered %lu, deliveries skipped while page busy %ld, audio buffers skipped %lu",
                             load, mb, unit.scopeMade, unit.scopeDelivered, skippedWhileBusy, unit.renderMisses)
-        web.evaluateJavaScript("JSON.stringify(window.__vsStats||{})") { r, _ in NSLog("[measure] %@ | page %@", native, r as? String ?? "?") }
+        web.evaluateJavaScript("JSON.stringify(window.__vsStats||{})") { r, _ in
+            let line = "[measure] \(native) | page \(r as? String ?? "?")\n"
+            // measurement mode only: a file in the app's own Documents folder that CI reads from the simulator
+            if let dir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first {
+                let url = dir.appendingPathComponent("vs-measure.txt")
+                if let h = try? FileHandle(forWritingTo: url) { h.seekToEndOfFile(); h.write(Data(line.utf8)); try? h.close() }
+                else { try? Data(line.utf8).write(to: url) }
+            }
+        }
     }
 
     private func setRate(_ l: CADisplayLink) {

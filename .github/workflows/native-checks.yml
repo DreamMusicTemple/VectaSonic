@@ -104,6 +104,8 @@ jobs:
           xcrun simctl launch --terminate-running-process --stdout="$RUNNER_TEMP/out.log" --stderr="$RUNNER_TEMP/run.log" "$UDID" com.dreammusictemple.vektursonic -VSMeasure
           sleep 50
           cat "$RUNNER_TEMP/out.log" >> "$RUNNER_TEMP/run.log" 2>/dev/null || true
+          DATA=$(xcrun simctl get_app_container "$UDID" com.dreammusictemple.vektursonic data)
+          cat "$DATA/Documents/vs-measure.txt" >> "$RUNNER_TEMP/run.log" 2>/dev/null || echo "no measurement file in $DATA/Documents"
           xcrun simctl terminate "$UDID" com.dreammusictemple.vektursonic || true
           grep "\[measure\]" "$RUNNER_TEMP/run.log" | tee -a "$RUNNER_TEMP/measure.txt" || { echo "no measurement lines; app output:"; tail -40 "$RUNNER_TEMP/run.log"; }
 
