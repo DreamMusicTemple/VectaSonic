@@ -2,6 +2,15 @@
 
 Update in place instead of re-auditing. Statuses: PASS · FAIL · BLOCKED · NOT TESTED · REQUIRES PHYSICAL DEVICE.
 
+## State (2026-12-19): build 25
+
+New effects (Duplicate formations and Z motion, Grid position moves, Explode, Cinematic, Polar warp), shapes (Tesseract,
+Wire head, Delta fighter), 11 scripts and 13 presets. Web and C++ engines identical (compare.js: 371 segments, 0 differ;
+209 script compiles identical). UI suites ui to ui19 pass; rt_test passes under ThreadSanitizer. Native checks run
+50360682632 (Xcode 27.1): all tests pass on iPhone Duo and iPad mini (A20 Pro) simulators. TestFlight run 50367198038
+(run 12, build 25) uploaded. Still to do on a real iPad and iPhone: look at the new effects and the Trench run preset,
+and check heat with 16-copy Duplicate.
+
 ## State (2026-12-18)
 
 Branch `audit/scope-pipeline`: scope pipeline and About (docs/AUDIT-2026-12.md, second audit). Browser and C++ tests pass;
