@@ -23,8 +23,8 @@ final class Standalone {
         if let unit = unit { ready(unit); return }
         let desc = VSAudioUnit.componentDescriptionForVectaSonic()
         AUAudioUnit.registerSubclass(VSAudioUnit.self, as: desc, name: "Dream Music Temple: Vektur Sonic (in app)", version: 1)
-        AVAudioUnit.instantiate(with: desc, options: []) { node, error in
-            DispatchQueue.main.async {
+        AVAudioUnit.instantiate(with: desc, options: []) { [self] node, error in
+            DispatchQueue.main.async { [self] in
                 guard let node = node, let unit = node.auAudioUnit as? VSAudioUnit else { print("Vektur Sonic could not start:", error?.localizedDescription ?? "unknown error"); ready(nil); return }
                 self.node = node
                 self.unit = unit

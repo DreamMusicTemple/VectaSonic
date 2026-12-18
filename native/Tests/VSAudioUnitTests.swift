@@ -156,10 +156,12 @@ final class VSAudioUnitTests: XCTestCase {
             }
             return noErr
         }
-        for _ in 0..<200 { XCTAssertEqual(render(unit, 256, pull: pull).0, noErr) }
-        var n = 0
-        _ = unit.takeScopeFrames(withMask: 0x3FFF, count: &n)
-        XCTAssertGreaterThan(n, 0)
+        var n = 0, got = 0
+        for i in 0..<200 {                            // read the scope as the app does (every few buffers), not once at the end
+            XCTAssertEqual(render(unit, 256, pull: pull).0, noErr)
+            if i % 3 == 2 { _ = unit.takeScopeFrames(withMask: 0x3FFF, count: &n); got += n }
+        }
+        XCTAssertGreaterThan(got, 0)
         XCTAssertTrue(unit.scopeExternal, "Input on Auto switches to drawing the incoming signal")
     }
 
