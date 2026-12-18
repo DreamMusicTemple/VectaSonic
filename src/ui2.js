@@ -738,13 +738,20 @@
     hooks.beat();
   }
   hooks.beat = function () {
+    /* Called every display frame while playing. Only the playhead lines change: the value is set on them alone (not on the
+       whole timeline, which would restyle every lane), and the timeline's size is read at most four times a second. */
     var b = $('#tlbody'); if (!b) return;
-    b.style.setProperty('--ph', TL.beat / BEATS);
+    var ph = TL.beat / BEATS;
+    if (!TL.heads || TL.headsOf !== b || (TL.heads[0] && !TL.heads[0].isConnected)) { TL.heads = b.querySelectorAll('.playhead'); TL.headsOf = b; TL.lw = 0; }
+    for (var i = 0; i < TL.heads.length; i++) TL.heads[i].style.setProperty('--ph', ph);
     /* keep the playhead in view while playing */
-    var bd = b.parentNode;
-    if (TL.playing && bd && bd.scrollWidth > bd.clientWidth + 4) { var lw = parseFloat(getComputedStyle(b).getPropertyValue('--lw')) || 170, x = lw + (b.clientWidth - lw) * TL.beat / BEATS; if (x < bd.scrollLeft + lw || x > bd.scrollLeft + bd.clientWidth - 30) bd.scrollLeft = Math.max(0, x - lw - 20); }
+    var bd = b.parentNode, now = performance.now();
+    if (TL.playing && bd && now - (TL.scrollAt || 0) > 250) {
+      TL.scrollAt = now;
+      if (bd.scrollWidth > bd.clientWidth + 4) { if (!TL.lw) TL.lw = parseFloat(getComputedStyle(b).getPropertyValue('--lw')) || 170; var lw = TL.lw, x = lw + (b.clientWidth - lw) * ph; if (x < bd.scrollLeft + lw || x > bd.scrollLeft + bd.clientWidth - 30) bd.scrollLeft = Math.max(0, x - lw - 20); }
+    }
     $('#tlpos').textContent = (Math.floor(TL.beat / 4) + 1) + '.' + (Math.floor(TL.beat % 4) + 1);
-    var ph = document.getElementById('rlph'); if (ph) ph.style.left = (TL.beat * RL.bw / 4) + 'px';
+    var rp = document.getElementById('rlph'); if (rp) rp.style.transform = 'translateX(' + (TL.beat * RL.bw / 4) + 'px)';
   };
 
   /* ---------- section looper (shared by the timeline and the piano roll) ---------- */
@@ -774,7 +781,12 @@
     syncBars();
     var l = S.sel, L = S.layers[l], hue = gp(LB(l) + 13), pb = RL.bw / 4, W = RL.bw * BARS, H = (HI - LO + 1) * RH, i;
     var old = rollEl.querySelector('.rl-scroll'), sx = old ? old.scrollLeft : 0, sy = old ? old.scrollTop : -1;
-    var again = function () { buildRoll(); }, sync = function () { save(); buildTimeline(); buildInsp(); };
+    var again = function () { buildRoll(); };
+    /* after a note edit: save, and bring the timeline and inspector up to date once editing pauses (not on every note) */
+    var sync = function () { save(); clearTimeout(RL.sideT); RL.sideT = setTimeout(function () { buildTimeline(); buildInsp(); }, 700); };
+    var countEl = h('span', { class: 'mono dim' }), delBtn = btn('Delete note', function () { if (RL.sel < 0) return; L.notes.splice(RL.sel, 1); RL.sel = -1; sync(); draw(); }, 'mini');
+    var clearBtn = btn('Clear notes', function () { confirmBox('Clear all notes on layer ' + (l + 1) + '?', 'This removes every note in this layer\'s piano roll. It cannot be undone.', 'Clear notes', function () { L.notes = []; RL.sel = -1; sync(); draw(); }); }, 'mini');
+    var head = function () { countEl.textContent = L.notes.length + ' note' + (L.notes.length === 1 ? '' : 's'); delBtn.hidden = !(RL.sel >= 0 && L.notes[RL.sel]); clearBtn.hidden = !L.notes.length; };
     var notesEl = h('div', { class: 'rl-notes' }), area = h('div', { class: 'rl-area' + (RL.tool === 'scroll' ? ' pan' : '') });
     area.style.cssText = 'width:' + W + 'px;height:' + H + 'px;background-size:' + pb + 'px 100%,' + RL.bw + 'px 100%';
     var rows = h('div', { class: 'rl-rows' }), keys = h('div', { class: 'rl-keys' });
@@ -786,13 +798,16 @@
       ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { k.addEventListener(ev, function () { noteOff(n); }); });
       keys.append(k);
     })(i);
+    var place = function (d, nt, k) { d.className = 'pn' + (k === RL.sel ? ' sel' : ''); d.style.cssText = 'left:' + nt.t * pb + 'px;top:' + (HI - nt.n) * RH + 'px;width:' + Math.max(4, nt.d * pb - 1) + 'px;background:hsl(' + hue + ',85%,' + (k === RL.sel ? 80 : 58) + '%)'; };
+    /* all notes: reuses the existing note elements, adding or removing only the difference */
     var draw = function () {
-      rc(notesEl, L.notes.map(function (nt, k) {
-        var d = h('div', { class: 'pn' + (k === RL.sel ? ' sel' : '') });
-        d.style.cssText = 'left:' + nt.t * pb + 'px;top:' + (HI - nt.n) * RH + 'px;width:' + Math.max(4, nt.d * pb - 1) + 'px;background:hsl(' + hue + ',85%,' + (k === RL.sel ? 80 : 58) + '%)';
-        return d;
-      }));
+      var els = notesEl.children, k;
+      while (els.length > L.notes.length) notesEl.removeChild(notesEl.lastChild);
+      for (k = 0; k < L.notes.length; k++) { var d = els[k] || notesEl.appendChild(h('div', { class: 'pn' })); place(d, L.notes[k], k); }
+      head();
     };
+    /* one note being drawn, moved or stretched */
+    var drawOne = function (nt) { var k = L.notes.indexOf(nt); if (k >= 0 && notesEl.children[k]) place(notesEl.children[k], nt, k); };
     var at = function (e) { var r = area.getBoundingClientRect(); return { b: clamp((e.clientX - r.left) / pb, 0, BEATS - 0.001), n: clamp(HI - Math.floor((e.clientY - r.top) / RH), LO, HI) }; };
     var hit = function (q) { for (var k = L.notes.length - 1; k >= 0; k--) { var nt = L.notes[k]; if (nt.n === q.n && q.b >= nt.t && q.b < nt.t + nt.d) return k; } return -1; };
     var drag = null;
@@ -803,7 +818,7 @@
       if (RL.tool === 'erase') { if (k >= 0) { L.notes.splice(k, 1); RL.sel = -1; draw(); } drag = { erase: 1 }; return; }
       /* a double tap on a note deletes it, whichever tool is chosen */
       var now = Date.now();
-      if (k >= 0 && RL.tap && RL.tap.nt === L.notes[k] && now - RL.tap.at < 400) { L.notes.splice(k, 1); RL.sel = -1; RL.tap = null; drag = { none: 1 }; sync(); again(); return; }
+      if (k >= 0 && RL.tap && RL.tap.nt === L.notes[k] && now - RL.tap.at < 400) { L.notes.splice(k, 1); RL.sel = -1; RL.tap = null; drag = { none: 1 }; sync(); draw(); return; }
       RL.tap = k >= 0 ? { nt: L.notes[k], at: now } : null;
       if (k < 0 && RL.tool === 'draw') {
         var nt = { t: Math.floor(q.b / sn) * sn, d: sn, n: q.n };
@@ -819,9 +834,9 @@
       if (drag.erase) { var k = hit(q); if (k >= 0) { L.notes.splice(k, 1); draw(); } return; }
       if (drag.mode === 'size') nt.d = Math.max(sn, Math.ceil((q.b - nt.t) / sn) * sn);
       else { nt.t = clamp(Math.round((drag.ot + q.b - drag.b0) / sn) * sn, 0, BEATS - nt.d); nt.n = clamp(drag.on + q.n - drag.n0, LO, HI); }
-      nt.d = Math.min(nt.d, BEATS - nt.t); draw();
+      nt.d = Math.min(nt.d, BEATS - nt.t); drawOne(nt);
     });
-    ['pointerup', 'pointercancel'].forEach(function (n) { area.addEventListener(n, function () { if (!drag) return; if (drag.aud !== undefined) noteOff(drag.aud); drag = null; sync(); again(); }); });
+    ['pointerup', 'pointercancel'].forEach(function (n) { area.addEventListener(n, function () { if (!drag) return; if (drag.aud !== undefined) noteOff(drag.aud); var ed = !drag.none; drag = null; if (ed) sync(); draw(); }); });
     area.append(rows, notesEl);
     if (S.loop.on) {
       var d1 = h('div', { class: 'rl-dim' }), d2 = h('div', { class: 'rl-dim' });
@@ -846,9 +861,9 @@
         btn(TL.playing ? 'Stop' : 'Play', function () { setPlaying(!TL.playing); buildTop(); buildTimeline(); again(); }, 'mini play', TL.playing),
         loopButton(function () { buildTimeline(); again(); }),
         btn('+ Script pin', function () { addPin(l, TL.playing ? Math.floor(TL.beat) : S.loop.on ? S.loop.a * 4 : 0, again); }, 'mini'),
-        RL.sel >= 0 && L.notes[RL.sel] ? btn('Delete note', function () { L.notes.splice(RL.sel, 1); RL.sel = -1; sync(); again(); }, 'mini') : null,
-        L.notes.length ? btn('Clear notes', function () { confirmBox('Clear all notes on layer ' + (l + 1) + '?', 'This removes every note in this layer\'s piano roll. It cannot be undone.', 'Clear notes', function () { L.notes = []; RL.sel = -1; sync(); again(); }); }, 'mini danger') : null,
-        h('span', { class: 'grow' }), h('span', { class: 'mono dim', text: L.notes.length + ' note' + (L.notes.length === 1 ? '' : 's') }),
+        delBtn,
+        clearBtn,
+        h('span', { class: 'grow' }), countEl,
         btn('Close', function () { rollEl.hidden = true; PIN.l = -1; PIN.i = -1; pinPreviewEnd(); buildTimeline(); }, 'mini')),
       h('p', { class: 'note rl-note', text: 'Notes play when the timeline plays, and the layer sounds only during its notes. Each layer plays one note at a time. Drag across the bar numbers to loop a section. The strip under the bar numbers holds script pins: tap it to add one, drag to move, double-tap to change. On a touch screen, choose Scroll to move around.' }),
       scroll, pinPanel(again));

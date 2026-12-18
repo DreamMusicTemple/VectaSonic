@@ -456,15 +456,16 @@ var Shapes = (function () {
     for (var k = 0; k < 3; k++) { var a = k * TAU / 3 + 0.5, c = Math.cos(a), s = Math.sin(a); poly([[0.3, -0.55], [0.78, -0.95], [0.72, -0.5], [0.33, -0.05]].map(function (q) { return [q[0] * c, q[1], q[0] * s]; })); }
     loop([0, 0.28, 0.325], X, Y, 0.09, 0.09, 10); loop([0, 0, 0.34], X, Y, 0.09, 0.09, 10); loop([0, 0.5, 0], X, Z, 0.27, 0.27, 12);
   }, -0.4, 0.15);
-  /* an original fighter: long nose, cranked delta wings, two canted fins, a bubble canopy and twin engines */
+  /* an original fighter: cranked delta wings on a flat centre panel, two canted fins, a bubble canopy and twin exhausts */
   def('Delta fighter', 'Vehicles and sci-fi', function () {
-    lathe([[0.01, 1], [0.07, 0.8], [0.12, 0.5], [0.14, 0.1], [0.15, -0.4], [0.13, -0.7]], 10);
+    /* a flat centre panel joins the wings: nose to tail, no round body */
+    poly([[0, 0, 1], [0.12, 0, 0.35], [0.14, 0, -0.55], [-0.14, 0, -0.55], [-0.12, 0, 0.35]]);
     poly([[0.12, 0, 0.35], [0.95, 0, -0.45], [0.95, 0, -0.62], [0.14, 0, -0.55]]);
     poly([[-0.12, 0, 0.35], [-0.95, 0, -0.45], [-0.95, 0, -0.62], [-0.14, 0, -0.55]]);
     poly([[0.1, 0.08, -0.3], [0.3, 0.48, -0.62], [0.32, 0.48, -0.76], [0.12, 0.08, -0.7]]);
     poly([[-0.1, 0.08, -0.3], [-0.3, 0.48, -0.62], [-0.32, 0.48, -0.76], [-0.12, 0.08, -0.7]]);
     ell([0, 0.11, 0.42], 0.07, 0.07, 0.2);
-    tube([0.09, -0.05, -0.5], [0.09, -0.05, -0.8], 0.07, 0.06, 8); tube([-0.09, -0.05, -0.5], [-0.09, -0.05, -0.8], 0.07, 0.06, 8);
+    loop([0.08, -0.03, -0.56], X, Y, 0.055, 0.04, 10); loop([-0.08, -0.03, -0.56], X, Y, 0.055, 0.04, 10);
   }, -0.7, 0.4);
   def('Ray gun', 'Vehicles and sci-fi', function () {
     sweep([[0, 0, -0.5], [0, 0, -0.3], [0, 0, 0], [0, 0, 0.25], [0, 0, 0.45], [0, 0, 0.75], [0, 0, 0.8]], [0.08, 0.2, 0.24, 0.14, 0.09, 0.07, 0.02], 10);
