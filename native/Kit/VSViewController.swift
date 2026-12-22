@@ -175,8 +175,14 @@ public final class VSViewController: AUViewController, AUAudioUnitFactory, WKScr
             var n = 0
             if let scope = unit.takeScopeFrames(withMask: scopeMask, count: &n) {
                 inFlight = true
-                let js = "VectaSonicNative.vizN('\(scope)',\(n),\(scopeMask),\(unit.scopeBeat.isFinite ? unit.scopeBeat : 0),\(unit.scopePlaying ? "true" : "false"),\(unit.scopeExternal ? "true" : "false"),\(String(format: "%.2f", unit.scopeAgeMs)),\(String(format: "%.0f", Date().timeIntervalSince1970 * 1000)))"
-                web.evaluateJavaScript(js) { [weak self] _, _ in self?.inFlight = false }
+                // passed as arguments, not pasted into script text: WebKit does not have to parse a 16 to 65 KB script
+                // every frame. The page also draws its frame from here when its own display timer is held back.
+                let args: [String: Any] = ["s": scope, "n": n, "m": Int(scopeMask), "b": unit.scopeBeat.isFinite ? unit.scopeBeat : 0,
+                                           "p": unit.scopePlaying, "e": unit.scopeExternal, "a": unit.scopeAgeMs, "t": Date().timeIntervalSince1970 * 1000]
+                web.callAsyncJavaScript("VectaSonicNative.vizN(s, n, m, b, p, e, a, t)", arguments: args, in: nil, in: .page) { [weak self] _ in self?.inFlight = false }
+            } else {
+                inFlight = true
+                web.callAsyncJavaScript("VectaSonicNative.tick && VectaSonicNative.tick()", arguments: [:], in: nil, in: .page) { [weak self] _ in self?.inFlight = false }
             }
         }
         // Low Power Mode and the thermal state: the interface lowers its drawing cost by itself (checked twice a second)

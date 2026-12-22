@@ -7177,6 +7177,8 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       Stats.blocks++;
     }
     onEngine({ t: 'viz', beat: beat, playing: playing, ext: !!ext });
+    var tn = performance.now();
+    if (tn - rafAt > 40) { Stats.fallback = (Stats.fallback || 0) + 1; render(tn); }
   }
   /* 7 brightness steps (the last is the faint retrace) by 8 hue steps for the gradient */
   for (var bi = 0; bi < 56; bi++) Scope.seg.push(null);
@@ -7237,8 +7239,16 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
      iPad no longer does twice the drawing for the same picture. Persistence is time-based, so the trail lasts as long
      at 30, 60 or 120 frames a second. */
   var lastDraw = 0;
+  /* Frames normally come from the page's display timer. Inside a host, iOS can slow that timer to a few frames a second
+     while the plug-in is still on screen; the app then draws the frame itself when it hands over scope data (see vizN), so
+     the scope and the playhead keep moving. */
+  var rafAt = 0;
   function frame(now) {
     requestAnimationFrame(frame);
+    rafAt = performance.now();
+    render(now);
+  }
+  function render(now) {
     tickTimeline(); tickAnim(); tickChain();
     var c = Scope.c; if (!c) return;
     now = now || performance.now();
@@ -7622,6 +7632,8 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     engine: function (m) { onEngine(m); },
     viz: function (s, beat, playing, ext) { onEngine({ t: 'viz', buf: unb64(s), beat: beat, playing: playing, ext: !!ext }); },
     vizN: vizN,
+    /* the app's display link, when there is no scope data to hand over: keeps the playhead moving if the page's timer stalls */
+    tick: function () { var tn = performance.now(); if (tn - rafAt > 40) render(tn); },
     sys: function (lowPower, thermal) { perfSys(!!lowPower, +thermal || 0); },
     link: function (on) { link.nativeOn = !!on; },
     pc: function (n) { onMidi({ data: [0xc0, n | 0] }); },
