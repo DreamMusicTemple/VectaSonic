@@ -14,6 +14,11 @@ on:
         description: "Upload to App Store Connect (off = build and sign only)"
         type: boolean
         default: true
+      runner:
+        description: "Runner image (macos-26 when no xcode-27 machine is free)"
+        type: choice
+        options: [xcode-27, macos-26]
+        default: xcode-27
 
 concurrency:
   group: testflight
@@ -21,7 +26,7 @@ concurrency:
 
 jobs:
   build:
-    runs-on: xcode-27
+    runs-on: ${{ inputs.runner || 'xcode-27' }}
     timeout-minutes: 75
     env:
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
