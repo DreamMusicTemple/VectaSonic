@@ -41,7 +41,7 @@
   P(19, 'camera.axisX', 'Camera axis X', -1, 1, 0, { short: 'Axis X' });
   P(20, 'camera.speed', 'Camera speed', -2, 2, 0.25, { short: 'Speed', unit: ' turns/bar' });
   /* external input, for example from Vektur Vortex: left channel to X, right channel to Y */
-  P(21, 'input.mode', 'Input from Vektur Vortex', 0, 2, 1, { disc: 1, dec: 0, short: 'Input' });
+  P(21, 'input.mode', 'Input from Vektur Vortex', 0, 3, 1, { disc: 1, dec: 0, short: 'Input' });
   P(22, 'input.layer', 'Input layer', 1, 4, 1, { disc: 1, dec: 0, short: 'Input layer' });
   /* the audio track: plays with the timeline, placed by bars at the project tempo */
   P(23, 'track.volume', 'Audio track volume', 0, 1, 0.8, { pct: 1, short: 'Track volume' });
@@ -52,6 +52,22 @@
   P(28, 'pitchBend', 'Pitch bend', -1, 1, 0, { dec: 2, short: 'Bend' });
   P(29, 'bendRange', 'Bend range', 0, 24, 2, { unit: ' st', dec: 0, disc: 1, short: 'Bend range' });
   /* Global > Masks: which layer cuts each layer (0 = none); the cut keeps what lies inside the masking layer's outline */
+  /* Global > Audio react (66 to 98): the input's loudness, split into low, mid and high bands, moves the layers */
+  P(66, 'react.on', 'Audio react', 0, 1, 0, { bool: 1, short: 'React' });
+  P(67, 'react.sensitivity', 'React sensitivity', 0, 4, 1, { dec: 2, short: 'Sensitivity' });
+  P(68, 'react.release', 'React release', 0.02, 1, 0.15, { unit: ' s', dec: 2, short: 'Release' });
+  P(69, 'react.lowSplit', 'Low band up to', 40, 800, 200, { unit: ' Hz', log: 1, dec: 0, short: 'Low up to' });
+  P(70, 'react.highSplit', 'High band from', 800, 10000, 2500, { unit: ' Hz', log: 1, dec: 0, short: 'High from' });
+  P(71, 'react.pulseLayer', 'Pulse layer', 0, 5, 1, { disc: 1, dec: 0, short: 'Pulse layer' });
+  P(72, 'react.pulseBand', 'Pulse band', 0, 3, 0, { disc: 1, dec: 0, short: 'Pulse band' });
+  P(73, 'react.pulseAmount', 'Pulse amount', 0, 2, 0.5, { dec: 2, short: 'Pulse' });
+  P(74, 'input.zGain', 'Input Z depth', 0, 2, 1, { dec: 2, short: 'Z depth' });
+  for (var rm0 = 0; rm0 < 6; rm0++) {
+    P(75 + rm0 * 4, 'react.route' + (rm0 + 1) + '.band', 'React ' + (rm0 + 1) + ' band', 0, 4, 0, { disc: 1, dec: 0, short: 'Band' });
+    P(76 + rm0 * 4, 'react.route' + (rm0 + 1) + '.layer', 'React ' + (rm0 + 1) + ' layer', 1, 4, 1, { disc: 1, dec: 0, short: 'Layer' });
+    P(77 + rm0 * 4, 'react.route' + (rm0 + 1) + '.target', 'React ' + (rm0 + 1) + ' target', 0, 39, 2, { disc: 1, dec: 0, short: 'Target' });
+    P(78 + rm0 * 4, 'react.route' + (rm0 + 1) + '.amount', 'React ' + (rm0 + 1) + ' amount', -1, 1, 0.5, { dec: 2, short: 'Amount' });
+  }
   for (var mk0 = 0; mk0 < 4; mk0++) P(62 + mk0, 'mask.layer' + (mk0 + 1), 'Layer ' + (mk0 + 1) + ' masked by', 0, 4, 0, { disc: 1, dec: 0, short: 'L' + (mk0 + 1) + ' masked by' });
   /* how many times each effect slot's motion runs before it rests: 0 = for ever, then 1, 2, 4, 8, 16 or 32 loops */
   var LOOPS = ['For ever', '1 loop', '2 loops', '4 loops', '8 loops', '16 loops', '32 loops'];

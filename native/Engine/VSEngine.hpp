@@ -67,6 +67,7 @@ public:
     float lv[NL] = { 0, 0, 0, 0 };
     double extHold = 0; bool extOn = false;
     float mbuf[4096] = { 0 }; int mbw = 0; double mdif = 0, msum = 0, mono = 0;   // mono input turned into a figure
+    double rlp1 = 0, rlp2 = 0, renv[4] = { 0, 0, 0, 0 }, rlev[4] = { 0, 0, 0, 0 };   // Audio react: crossovers and band envelopes
     bool loopReset = false;
     int tm[NL] = { -1, -1, -1, -1 }; double mkX[256] = { 0 };   // which layer masks each layer
     // the audio track: the samples belong to the caller (VSAudioUnit keeps them), the engine only reads them
@@ -215,12 +216,40 @@ public:
     void setMouse(double x, double y) { mx = x; my = y; }
 
     // ---- render ----
+    // Audio react (globals 66 to 98): band loudness pulses a layer's size and drives six routings; only this block's P changes
+    void react(int n, const float* iL, const float* iR) {
+        double* e = renv; double* lv = rlev;
+        if (P[66] < 0.5) { lv[0] = lv[1] = lv[2] = lv[3] = 0; return; }
+        const double cl = 1 - std::exp(-TAU * P[69] / sr), ch = 1 - std::exp(-TAU * P[70] / sr), at = 1 - std::exp(-1 / (sr * 0.004)), rl = 1 - std::exp(-1 / (sr * std::max(0.01, (double)P[68])));
+        for (int i = 0; i < n; i++) {
+            const double x = iL ? ((double)iL[i] + (double)(iR ? iR[i] : iL[i])) * 0.5 : 0;
+            rlp1 += (x - rlp1) * cl; rlp2 += (x - rlp2) * ch;
+            const double v0 = x < 0 ? -x : x, v1 = rlp1 < 0 ? -rlp1 : rlp1, m = rlp2 - rlp1, v2 = m < 0 ? -m : m, hh = x - rlp2, v3 = hh < 0 ? -hh : hh;
+            e[0] += (v0 - e[0]) * (v0 > e[0] ? at : rl); e[1] += (v1 - e[1]) * (v1 > e[1] ? at : rl);
+            e[2] += (v2 - e[2]) * (v2 > e[2] ? at : rl); e[3] += (v3 - e[3]) * (v3 > e[3] ? at : rl);
+        }
+        const double g = P[67]; static const double KN[4] = { 2.5, 3, 4, 6 };
+        for (int j = 0; j < 4; j++) { const double v = e[j] * g * KN[j]; lv[j] = v > 1.5 ? 1.5 : v; }
+        auto clampP = [&](int a, double lo, double hi) { P[a] = P[a] < lo ? (float)lo : P[a] > hi ? (float)hi : P[a]; };
+        const int pl = (int)jsRound(P[71]), pb = std::min(3, std::max(0, (int)jsRound(P[72])));
+        if (pl > 0) for (int l = 0; l < NL; l++) if (pl == 5 || pl - 1 == l) { const int b = 100 + l * 100; const double f = 1 + P[73] * lv[pb]; for (int a = 0; a < 3; a++) { P[b + 10 + a] = (float)(P[b + 10 + a] * f); clampP(b + 10 + a, 0, 6); } }
+        for (int s = 0; s < 6; s++) {
+            const int q = 75 + s * 4, src = (int)jsRound(P[q]); if (src < 1 || src > 4) continue;
+            const int l = std::min(3, std::max(0, (int)jsRound(P[q + 1]) - 1)), tg = (int)jsRound(P[q + 2]), b = 100 + l * 100; const double v = P[q + 3] * lv[src - 1];
+            if (tg == 0) { for (int a = 0; a < 3; a++) { P[b + 10 + a] = (float)(P[b + 10 + a] * (1 + v)); clampP(b + 10 + a, 0, 6); } }
+            else if (tg <= 3) P[b + 7 + tg - 1] = (float)(P[b + 7 + tg - 1] + v * 180);
+            else if (tg <= 6) P[b + 4 + tg - 4] = (float)(P[b + 4 + tg - 4] + v);
+            else if (tg == 7) { P[b] = (float)(P[b] + v); clampP(b, 0, 1); }
+            else if (tg <= 39) { const int fs = (tg - 8) >> 2, pi = (tg - 8) & 3, a = pi < 3 ? b + 20 + fs * 5 + 2 + pi : b + 89 + fs; P[a] = (float)(P[a] + v); clampP(a, 0, 1); }
+        }
+    }
     void process(float* oL, float* oR, int n, const float* iL, const float* iR) {
         const double dt = n / sr, k = 1 - std::exp(-dt / 0.02);
         timeline();
         for (int a = 0; a < NP; a++) { const double d = (double)T[a] - (double)Q[a]; if (d != 0) Q[a] = d < 1e-6 && d > -1e-6 ? T[a] : (float)((double)Q[a] + d * k); }
         std::copy(Q, Q + NP, P);
         for (int i = 0; i < 4; i++) runLfo(lfo[i], dt);
+        react(n, iL, iR);
         const double master = P[0];
         bool anySolo = false;
         for (int l = 0; l < NL; l++) if (P[100 + l * 100 + 17] >= 0.5) anySolo = true;
@@ -264,7 +293,7 @@ public:
         for (int i = 0; i < n; i++) {
             const double t = time + i / sr;
             const double ea = iL ? iL[i] : 0; double eb = iR ? iR[i] : ea;
-            if (xm > 0) {
+            if (xm > 0 && xm < 3) {
                 mbuf[mbw & 4095] = (float)ea; mbw = (mbw + 1) & 0x3fffffff;
                 const double dif = ea > eb ? ea - eb : eb - ea, sum = (ea < 0 ? -ea : ea) + (eb < 0 ? -eb : eb);
                 mdif += (dif - mdif) * 0.001; msum += (sum - msum) * 0.001;
@@ -272,7 +301,7 @@ public:
                 if (mono > 0.001) eb += (mbuf[(mbw - 1 - mD) & 4095] - eb) * mono;
             }
             if ((ea > 0.008 || ea < -0.008 || eb > 0.008 || eb < -0.008) && xm > 0) extHold = hold; else if (extHold > 0) extHold--;
-            const bool xon = xm == 2 || (xm == 1 && extHold > 0);
+            const bool xon = xm >= 2 || (xm == 1 && extHold > 0);
             extOn = xon;
             double ta = 0, tb = 0;
             if (trOn) {
@@ -288,7 +317,7 @@ public:
                 else if (y.input || xin) {
                     const double a = (tin ? ta * trVol : ea) * y.gin, b2 = (tin ? tb * trVol : eb) * y.gin;
                     y.ph += y.inc; if (y.ph >= 1) { y.ph -= std::floor(y.ph); y.cyc++; }
-                    xf(y, y.swap ? b2 : a, y.swap ? a : b2, 0, y.ph, t, 0); x = o[0]; yy = o[1]; on = true;
+                    xf(y, y.swap ? b2 : a, y.swap ? a : b2, xm == 3 && !tin ? (a + b2) * 0.5 * P[74] : 0, y.ph, t, 0); x = o[0]; yy = o[1]; on = true;
                 } else if (y.n > 0) {
                     if (y.pe != 0) { y.ph += y.inc * std::exp(y.pe * 0.057762265046662105); y.pe *= y.kp; if (y.pe < 0.001 && y.pe > -0.001) y.pe = 0; } else y.ph += y.inc;
                     if (y.ph >= 1) { y.ph -= std::floor(y.ph); y.cyc++; }

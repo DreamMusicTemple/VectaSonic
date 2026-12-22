@@ -806,6 +806,8 @@ function VSEngineFactory() {
       this.exL = new Float32Array(16384); this.exR = new Float32Array(16384); this.exW = 0; this.exRd = 0; this.extHold = 0; this.extOn = false;
       /* mono input: a short history, how alike left and right are, and how far it has turned into a figure */
       this.mbuf = new Float32Array(4096); this.mbw = 0; this.mdif = 0; this.msum = 0; this.mono = 0;
+      /* Audio react: two crossover filters and four envelope followers (whole level, low, mid, high) on the input */
+      this.rlp1 = 0; this.rlp2 = 0; this.renv = new Float64Array(4); this.rlev = new Float64Array(4);
       this.budget = 600000;   /* script work allowed per second, in loop steps plus function calls */
       /* the timeline lives in the engine: automation lanes, notes and script pins play here, in time with the audio */
       this.song = { bars: 16, loopOn: false, loopA: 0, loopB: 4, lanes: [], notes: [[], [], [], []] };
@@ -1400,6 +1402,36 @@ function VSEngineFactory() {
       if (L.dash > 0 && bl < 2) { let d = u * L.dash + L.dashPh; d -= Math.floor(d); if (d > L.duty) bl = 1; }
       const o = this.o; o[0] = X; o[1] = Y; o[2] = bl;
     }
+    /* Audio react (globals 66 to 98): the input is split into low, mid and high bands; each band's loudness (and the
+       whole level) pulses a layer's size and drives up to six routings onto rotation, position, size, level or any effect
+       setting. The changes go into this block's working settings only (P is refilled from the stored values every block). */
+    react(n, iL, iR) {
+      const P = this.P, sr = this.sr, e = this.renv, lv = this.rlev;
+      if (P[66] < 0.5) { lv[0] = lv[1] = lv[2] = lv[3] = 0; return; }
+      const cl = 1 - Math.exp(-TAU * P[69] / sr), ch = 1 - Math.exp(-TAU * P[70] / sr), at = 1 - Math.exp(-1 / (sr * 0.004)), rl = 1 - Math.exp(-1 / (sr * Math.max(0.01, P[68])));
+      for (let i = 0; i < n; i++) {
+        const x = iL ? (iL[i] + (iR ? iR[i] : iL[i])) * 0.5 : 0;
+        this.rlp1 += (x - this.rlp1) * cl; this.rlp2 += (x - this.rlp2) * ch;
+        const v0 = x < 0 ? -x : x, v1 = this.rlp1 < 0 ? -this.rlp1 : this.rlp1, m = this.rlp2 - this.rlp1, v2 = m < 0 ? -m : m, hh = x - this.rlp2, v3 = hh < 0 ? -hh : hh;
+        e[0] += (v0 - e[0]) * (v0 > e[0] ? at : rl); e[1] += (v1 - e[1]) * (v1 > e[1] ? at : rl);
+        e[2] += (v2 - e[2]) * (v2 > e[2] ? at : rl); e[3] += (v3 - e[3]) * (v3 > e[3] ? at : rl);
+      }
+      const g = P[67], KN = [2.5, 3, 4, 6];
+      for (let j = 0; j < 4; j++) { const v = e[j] * g * KN[j]; lv[j] = v > 1.5 ? 1.5 : v; }
+      const clampP = (a, lo, hi) => { P[a] = P[a] < lo ? lo : P[a] > hi ? hi : P[a]; };
+      /* pulse: size swells with the chosen band */
+      const pl = Math.round(P[71]), pb = Math.min(3, Math.max(0, Math.round(P[72])));
+      if (pl > 0) for (let l = 0; l < NL; l++) if (pl === 5 || pl - 1 === l) { const b = 100 + l * 100, f = 1 + P[73] * lv[pb]; for (let a = 0; a < 3; a++) { P[b + 10 + a] *= f; clampP(b + 10 + a, 0, 6); } }
+      for (let s = 0; s < 6; s++) {
+        const q = 75 + s * 4, src = Math.round(P[q]); if (src < 1 || src > 4) continue;
+        const l = Math.min(3, Math.max(0, Math.round(P[q + 1]) - 1)), tg = Math.round(P[q + 2]), v = P[q + 3] * lv[src - 1], b = 100 + l * 100;
+        if (tg === 0) { for (let a = 0; a < 3; a++) { P[b + 10 + a] *= 1 + v; clampP(b + 10 + a, 0, 6); } }
+        else if (tg <= 3) P[b + 7 + tg - 1] += v * 180;
+        else if (tg <= 6) P[b + 4 + tg - 4] += v;
+        else if (tg === 7) { P[b] += v; clampP(b, 0, 1); }
+        else if (tg <= 39) { const fs = (tg - 8) >> 2, pi = (tg - 8) & 3, a = pi < 3 ? b + 20 + fs * 5 + 2 + pi : b + 89 + fs; P[a] += v; clampP(a, 0, 1); }
+      }
+    }
     process(oL, oR, n, iL, iR) {
       const P = this.P, T = this.T, sr = this.sr, dt = n / sr, o = this.o, viz = this.viz, Ls = this.L;
       const k = 1 - Math.exp(-dt / 0.02);
@@ -1433,6 +1465,7 @@ function VSEngineFactory() {
           P[a] = w;
         }
       }
+      this.react(n, iL, iR);
       const master = P[0];
       let anySolo = false;
       for (let l = 0; l < NL; l++) if (P[100 + l * 100 + 17] >= 0.5) anySolo = true;
@@ -1479,7 +1512,7 @@ function VSEngineFactory() {
         let ea = 0, eb = 0;
         if (this.exW !== this.exRd) { const k = this.exRd & 16383; ea = this.exL[k]; eb = this.exR[k]; this.exRd++; }
         else if (iL) { ea = iL[i]; eb = iR ? iR[i] : ea; }
-        if (xm > 0) {
+        if (xm > 0 && xm < 3) {
           const mb = this.mbuf; mb[this.mbw & 4095] = ea; this.mbw = (this.mbw + 1) & 0x3fffffff;
           const dif = ea > eb ? ea - eb : eb - ea, sum = (ea < 0 ? -ea : ea) + (eb < 0 ? -eb : eb);
           this.mdif += (dif - this.mdif) * 0.001; this.msum += (sum - this.msum) * 0.001;
@@ -1487,7 +1520,7 @@ function VSEngineFactory() {
           if (this.mono > 0.001) eb += (mb[(this.mbw - 1 - mD) & 4095] - eb) * this.mono;
         }
         if ((ea > 0.008 || ea < -0.008 || eb > 0.008 || eb < -0.008) && xm > 0) this.extHold = hold; else if (this.extHold > 0) this.extHold--;
-        const xon = xm === 2 || (xm === 1 && this.extHold > 0);
+        const xon = xm >= 2 || (xm === 1 && this.extHold > 0);
         this.extOn = xon;
         let ta = 0, tb = 0;
         if (trOn) {
@@ -1503,7 +1536,7 @@ function VSEngineFactory() {
           else if (L.input || xin) {
             const a = (tin ? ta * trVol : ea) * L.gin, b2 = (tin ? tb * trVol : eb) * L.gin;
             L.ph += L.inc; if (L.ph >= 1) { L.ph -= Math.floor(L.ph); L.cyc++; }
-            this.xf(L, L.swap ? b2 : a, L.swap ? a : b2, 0, L.ph, t, 0); x = o[0]; y = o[1]; on = true;
+            this.xf(L, L.swap ? b2 : a, L.swap ? a : b2, xm === 3 && !tin ? (a + b2) * 0.5 * P[74] : 0, L.ph, t, 0); x = o[0]; y = o[1]; on = true;
           } else if (L.n > 0) {
             if (L.pe !== 0) { L.ph += L.inc * Math.exp(L.pe * 0.057762265046662105); L.pe *= L.kp; if (L.pe < 0.001 && L.pe > -0.001) L.pe = 0; } else L.ph += L.inc;
             if (L.ph >= 1) { L.ph -= Math.floor(L.ph); L.cyc++; }
@@ -6699,7 +6732,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
   P(19, 'camera.axisX', 'Camera axis X', -1, 1, 0, { short: 'Axis X' });
   P(20, 'camera.speed', 'Camera speed', -2, 2, 0.25, { short: 'Speed', unit: ' turns/bar' });
   /* external input, for example from Vektur Vortex: left channel to X, right channel to Y */
-  P(21, 'input.mode', 'Input from Vektur Vortex', 0, 2, 1, { disc: 1, dec: 0, short: 'Input' });
+  P(21, 'input.mode', 'Input from Vektur Vortex', 0, 3, 1, { disc: 1, dec: 0, short: 'Input' });
   P(22, 'input.layer', 'Input layer', 1, 4, 1, { disc: 1, dec: 0, short: 'Input layer' });
   /* the audio track: plays with the timeline, placed by bars at the project tempo */
   P(23, 'track.volume', 'Audio track volume', 0, 1, 0.8, { pct: 1, short: 'Track volume' });
@@ -6710,6 +6743,22 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
   P(28, 'pitchBend', 'Pitch bend', -1, 1, 0, { dec: 2, short: 'Bend' });
   P(29, 'bendRange', 'Bend range', 0, 24, 2, { unit: ' st', dec: 0, disc: 1, short: 'Bend range' });
   /* Global > Masks: which layer cuts each layer (0 = none); the cut keeps what lies inside the masking layer's outline */
+  /* Global > Audio react (66 to 98): the input's loudness, split into low, mid and high bands, moves the layers */
+  P(66, 'react.on', 'Audio react', 0, 1, 0, { bool: 1, short: 'React' });
+  P(67, 'react.sensitivity', 'React sensitivity', 0, 4, 1, { dec: 2, short: 'Sensitivity' });
+  P(68, 'react.release', 'React release', 0.02, 1, 0.15, { unit: ' s', dec: 2, short: 'Release' });
+  P(69, 'react.lowSplit', 'Low band up to', 40, 800, 200, { unit: ' Hz', log: 1, dec: 0, short: 'Low up to' });
+  P(70, 'react.highSplit', 'High band from', 800, 10000, 2500, { unit: ' Hz', log: 1, dec: 0, short: 'High from' });
+  P(71, 'react.pulseLayer', 'Pulse layer', 0, 5, 1, { disc: 1, dec: 0, short: 'Pulse layer' });
+  P(72, 'react.pulseBand', 'Pulse band', 0, 3, 0, { disc: 1, dec: 0, short: 'Pulse band' });
+  P(73, 'react.pulseAmount', 'Pulse amount', 0, 2, 0.5, { dec: 2, short: 'Pulse' });
+  P(74, 'input.zGain', 'Input Z depth', 0, 2, 1, { dec: 2, short: 'Z depth' });
+  for (var rm0 = 0; rm0 < 6; rm0++) {
+    P(75 + rm0 * 4, 'react.route' + (rm0 + 1) + '.band', 'React ' + (rm0 + 1) + ' band', 0, 4, 0, { disc: 1, dec: 0, short: 'Band' });
+    P(76 + rm0 * 4, 'react.route' + (rm0 + 1) + '.layer', 'React ' + (rm0 + 1) + ' layer', 1, 4, 1, { disc: 1, dec: 0, short: 'Layer' });
+    P(77 + rm0 * 4, 'react.route' + (rm0 + 1) + '.target', 'React ' + (rm0 + 1) + ' target', 0, 39, 2, { disc: 1, dec: 0, short: 'Target' });
+    P(78 + rm0 * 4, 'react.route' + (rm0 + 1) + '.amount', 'React ' + (rm0 + 1) + ' amount', -1, 1, 0.5, { dec: 2, short: 'Amount' });
+  }
   for (var mk0 = 0; mk0 < 4; mk0++) P(62 + mk0, 'mask.layer' + (mk0 + 1), 'Layer ' + (mk0 + 1) + ' masked by', 0, 4, 0, { disc: 1, dec: 0, short: 'L' + (mk0 + 1) + ' masked by' });
   /* how many times each effect slot's motion runs before it rests: 0 = for ever, then 1, 2, 4, 8, 16 or 32 loops */
   var LOOPS = ['For ever', '1 loop', '2 loops', '4 loops', '8 loops', '16 loops', '32 loops'];
@@ -7975,6 +8024,39 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     body.append(note('Eight slots per layer. Auto speed makes an effect move by itself: its main settings travel from zero to where you set them and back. At Off the effect stays still. Loops sets how many times the effect\'s motion runs before it rests: for ever, or 1 to 32 loops, counted again each time the timeline starts. Each slot keeps the same parameter addresses whichever effect is loaded, so a host can automate them.'));
   }
   /* Program chain: presets and scripts that follow one another after a set number of bars */
+  /* Global > Audio react: the pulse, and six routings from a band to a layer's size, rotation, position, level or any effect setting */
+  var RBANDS = ['Off', 'Whole level', 'Low', 'Mid', 'High'];
+  function reactTargets(l) {
+    var t = ['Size', 'Rotate X', 'Rotate Y', 'Rotate Z', 'Move X', 'Move Y', 'Move Z', 'Level'], b = 100 + l * 100;
+    for (var s = 0; s < 8; s++) {
+      var ty = Math.round(gp(b + 20 + s * 5)), fx = FX[ty], tn = ty && fx ? fx.name : 'empty';
+      for (var pi = 0; pi < 4; pi++) t.push('FX' + (s + 1) + ' ' + tn + ' · ' + (ty && fx && fx.p[pi] ? fx.p[pi][0] : 'setting ' + (pi + 1)));
+    }
+    return t;
+  }
+  function pick(a, id, label, opts, rebuild) {
+    var g = h('select', { id: id, 'aria-label': label }, opts.map(function (o) { return h('option', { value: o[0], selected: Math.round(gp(a)) === +o[0], text: o[1] }); }));
+    g.addEventListener('change', function () { setParam(a, +g.value); if (rebuild) buildInsp(); });
+    return g;
+  }
+  function reactBlock() {
+    var on = gp(66) >= 0.5, out = [h('div', { class: 'trio' }, toggle(66, 'Audio react', 'insp', 'grow'))];
+    if (!on) return h('div', { id: 'reactBox' }, out);
+    out.push(slider(67, 'Sensitivity', 'insp'), slider(68, 'Release', 'insp'), slider(69, 'Low to', 'insp'), slider(70, 'High from', 'insp'));
+    out.push(h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Pulse' }),
+      pick(71, 'reactPulseLayer', 'Layer that pulses', [[0, 'No layer'], [1, 'Layer 1'], [2, 'Layer 2'], [3, 'Layer 3'], [4, 'Layer 4'], [5, 'All layers']]),
+      pick(72, 'reactPulseBand', 'Band the pulse follows', [[0, 'Level'], [1, 'Low'], [2, 'Mid'], [3, 'High']])), slider(73, 'Amount', 'insp'));
+    for (var r = 0; r < 6; r++) (function (r) {
+      var q = 75 + r * 4, band = Math.round(gp(q)), l = Math.min(3, Math.max(0, Math.round(gp(q + 1)) - 1));
+      var row = h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Route ' + (r + 1) }),
+        pick(q, 'reactBand' + (r + 1), 'Route ' + (r + 1) + ' band', RBANDS.map(function (n, i) { return [i, n]; }), true),
+        band ? pick(q + 1, 'reactLayer' + (r + 1), 'Route ' + (r + 1) + ' layer', [[1, 'Layer 1'], [2, 'Layer 2'], [3, 'Layer 3'], [4, 'Layer 4']], true) : null);
+      out.push(row);
+      if (band) out.push(h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Moves' }), pick(q + 2, 'reactTarget' + (r + 1), 'Route ' + (r + 1) + ' target', reactTargets(l).map(function (n, i) { return [i, n]; }))),
+        slider(q + 3, 'Amount', 'insp'));
+    })(r);
+    return h('div', { id: 'reactBox' }, out);
+  }
   function maskBlock() {
     var rows = [0, 1, 2, 3].map(function (k) {
       var g = h('select', { id: 'maskBy' + (k + 1), 'aria-label': 'Layer ' + (k + 1) + ' masked by' }, [0, 1, 2, 3, 4].filter(function (v) { return v !== k + 1; }).map(function (v) { return h('option', { value: v, selected: Math.round(gp(62 + k)) === v, text: v ? 'Masked by layer ' + v : 'Not masked' }); }));
@@ -8135,7 +8217,8 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       note('Pick, for each layer, which layer cuts it. The masked layer then shows only what lies inside the masking layer\'s outline, so a small circle on layer 3 can cut a large object on layer 1, layer 2 or both. One layer can mask any number of layers. A Mask effect on the masking layer adds its own settings: keep outside, onto the edge, or the mask not drawn.'),
       sec('Program chain'), chainBlock(),
       sec('Input from Vektur Vortex'), (function () {
-        var g = h('select', { id: 'inMode', 'aria-label': 'Input from Vektur Vortex' }, [['0', 'Off'], ['1', 'Auto'], ['2', 'Always on']].map(function (o) { return h('option', { value: o[0], selected: Math.round(gp(21)) === +o[0], text: o[1] }); }));
+        var g = h('select', { id: 'inMode', 'aria-label': 'Input from Vektur Vortex' }, [['0', 'Off'], ['1', 'Auto'], ['2', 'Always on'], ['3', 'XY shape (with depth)']].map(function (o) { return h('option', { value: o[0], selected: Math.round(gp(21)) === +o[0], text: o[1] }); }));
+        g.addEventListener('change', function () { setTimeout(buildInsp, 0); });
         g.addEventListener('change', function () { setParam(21, +g.value); });
         var ly = h('select', { id: 'inLayer', 'aria-label': 'Layer that draws the input' }, [1, 2, 3, 4].map(function (k) { return h('option', { value: k, selected: Math.round(gp(22)) === k, text: 'Layer ' + k }); }));
         ly.addEventListener('change', function () { setParam(22, +ly.value); buildInsp(); });
@@ -8145,6 +8228,10 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
         return h('div', null, h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Input' }), g, ly), slider(ib + 19, 'Input gain', 'insp'), h('div', { class: 'trio' }, toggle(ib + 76, 'Swap left and right', 'insp', 'grow')), st);
       })(),
       note('Left channel drives X (across), right channel drives Y (up). Auto: the chosen layer draws the incoming signal whenever one arrives and goes back to its own object when it stops. Load Vektur Sonic FX after Vektur Vortex in a host such as AUM, or open both apps side by side. The layer\'s Input gain and Swap settings apply.'),
+      Math.round(gp(21)) === 3 ? slider(74, 'Z depth', 'insp') : null,
+      Math.round(gp(21)) === 3 ? note('XY shape draws the input purely as a scope picture: left is X, right is Y, both always on, with no help for mono sound. Z depth lifts the picture into depth by the sum of left and right, so turning the layer (Rotate X and Y, or a Spin effect) shows it in 3D.') : null,
+      sec('Audio react'), reactBlock(),
+      note('Audio react listens to the input (the sound coming into Vektur Sonic FX, or the microphone in the app) and splits it into Low, Mid and High bands. Pulse makes a layer swell with the loudness of one band. Each Route sends a band to one layer\'s size, rotation (X, Y, Z), position (X, Y, Z), level, or any setting of its eight effects; Amount sets how far and which way. Low band up to and High band from set where the bands split. With Input on Off the layers keep their own shapes and simply react.'),
       sec('Camera'), h('div', { class: 'trio' }, toggle(10, 'Camera on', 'insp', 'grow'), toggle(11, 'L1', 'insp'), toggle(12, 'L2', 'insp'), toggle(13, 'L3', 'insp'), toggle(14, 'L4', 'insp')),
       slider(15, 'Height', 'insp'), slider(16, 'Distance', 'insp'), slider(17, 'Bank', 'insp'), slider(18, 'Axis Y', 'insp'), slider(19, 'Axis X', 'insp'), slider(20, 'Speed', 'insp'),
       note('The camera flies round the layers you pick, all together, with the Fly around script. Speed is in turns per bar, locked to the tempo. Height looks down from above or up from below, Distance sets how close it flies, Bank tilts the horizon. Axis Y is how much of the loop goes round; Axis X is how much goes over the top and underneath.'),

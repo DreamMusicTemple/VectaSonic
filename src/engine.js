@@ -486,6 +486,8 @@ function VSEngineFactory() {
       this.exL = new Float32Array(16384); this.exR = new Float32Array(16384); this.exW = 0; this.exRd = 0; this.extHold = 0; this.extOn = false;
       /* mono input: a short history, how alike left and right are, and how far it has turned into a figure */
       this.mbuf = new Float32Array(4096); this.mbw = 0; this.mdif = 0; this.msum = 0; this.mono = 0;
+      /* Audio react: two crossover filters and four envelope followers (whole level, low, mid, high) on the input */
+      this.rlp1 = 0; this.rlp2 = 0; this.renv = new Float64Array(4); this.rlev = new Float64Array(4);
       this.budget = 600000;   /* script work allowed per second, in loop steps plus function calls */
       /* the timeline lives in the engine: automation lanes, notes and script pins play here, in time with the audio */
       this.song = { bars: 16, loopOn: false, loopA: 0, loopB: 4, lanes: [], notes: [[], [], [], []] };
@@ -1080,6 +1082,36 @@ function VSEngineFactory() {
       if (L.dash > 0 && bl < 2) { let d = u * L.dash + L.dashPh; d -= Math.floor(d); if (d > L.duty) bl = 1; }
       const o = this.o; o[0] = X; o[1] = Y; o[2] = bl;
     }
+    /* Audio react (globals 66 to 98): the input is split into low, mid and high bands; each band's loudness (and the
+       whole level) pulses a layer's size and drives up to six routings onto rotation, position, size, level or any effect
+       setting. The changes go into this block's working settings only (P is refilled from the stored values every block). */
+    react(n, iL, iR) {
+      const P = this.P, sr = this.sr, e = this.renv, lv = this.rlev;
+      if (P[66] < 0.5) { lv[0] = lv[1] = lv[2] = lv[3] = 0; return; }
+      const cl = 1 - Math.exp(-TAU * P[69] / sr), ch = 1 - Math.exp(-TAU * P[70] / sr), at = 1 - Math.exp(-1 / (sr * 0.004)), rl = 1 - Math.exp(-1 / (sr * Math.max(0.01, P[68])));
+      for (let i = 0; i < n; i++) {
+        const x = iL ? (iL[i] + (iR ? iR[i] : iL[i])) * 0.5 : 0;
+        this.rlp1 += (x - this.rlp1) * cl; this.rlp2 += (x - this.rlp2) * ch;
+        const v0 = x < 0 ? -x : x, v1 = this.rlp1 < 0 ? -this.rlp1 : this.rlp1, m = this.rlp2 - this.rlp1, v2 = m < 0 ? -m : m, hh = x - this.rlp2, v3 = hh < 0 ? -hh : hh;
+        e[0] += (v0 - e[0]) * (v0 > e[0] ? at : rl); e[1] += (v1 - e[1]) * (v1 > e[1] ? at : rl);
+        e[2] += (v2 - e[2]) * (v2 > e[2] ? at : rl); e[3] += (v3 - e[3]) * (v3 > e[3] ? at : rl);
+      }
+      const g = P[67], KN = [2.5, 3, 4, 6];
+      for (let j = 0; j < 4; j++) { const v = e[j] * g * KN[j]; lv[j] = v > 1.5 ? 1.5 : v; }
+      const clampP = (a, lo, hi) => { P[a] = P[a] < lo ? lo : P[a] > hi ? hi : P[a]; };
+      /* pulse: size swells with the chosen band */
+      const pl = Math.round(P[71]), pb = Math.min(3, Math.max(0, Math.round(P[72])));
+      if (pl > 0) for (let l = 0; l < NL; l++) if (pl === 5 || pl - 1 === l) { const b = 100 + l * 100, f = 1 + P[73] * lv[pb]; for (let a = 0; a < 3; a++) { P[b + 10 + a] *= f; clampP(b + 10 + a, 0, 6); } }
+      for (let s = 0; s < 6; s++) {
+        const q = 75 + s * 4, src = Math.round(P[q]); if (src < 1 || src > 4) continue;
+        const l = Math.min(3, Math.max(0, Math.round(P[q + 1]) - 1)), tg = Math.round(P[q + 2]), v = P[q + 3] * lv[src - 1], b = 100 + l * 100;
+        if (tg === 0) { for (let a = 0; a < 3; a++) { P[b + 10 + a] *= 1 + v; clampP(b + 10 + a, 0, 6); } }
+        else if (tg <= 3) P[b + 7 + tg - 1] += v * 180;
+        else if (tg <= 6) P[b + 4 + tg - 4] += v;
+        else if (tg === 7) { P[b] += v; clampP(b, 0, 1); }
+        else if (tg <= 39) { const fs = (tg - 8) >> 2, pi = (tg - 8) & 3, a = pi < 3 ? b + 20 + fs * 5 + 2 + pi : b + 89 + fs; P[a] += v; clampP(a, 0, 1); }
+      }
+    }
     process(oL, oR, n, iL, iR) {
       const P = this.P, T = this.T, sr = this.sr, dt = n / sr, o = this.o, viz = this.viz, Ls = this.L;
       const k = 1 - Math.exp(-dt / 0.02);
@@ -1113,6 +1145,7 @@ function VSEngineFactory() {
           P[a] = w;
         }
       }
+      this.react(n, iL, iR);
       const master = P[0];
       let anySolo = false;
       for (let l = 0; l < NL; l++) if (P[100 + l * 100 + 17] >= 0.5) anySolo = true;
@@ -1159,7 +1192,7 @@ function VSEngineFactory() {
         let ea = 0, eb = 0;
         if (this.exW !== this.exRd) { const k = this.exRd & 16383; ea = this.exL[k]; eb = this.exR[k]; this.exRd++; }
         else if (iL) { ea = iL[i]; eb = iR ? iR[i] : ea; }
-        if (xm > 0) {
+        if (xm > 0 && xm < 3) {
           const mb = this.mbuf; mb[this.mbw & 4095] = ea; this.mbw = (this.mbw + 1) & 0x3fffffff;
           const dif = ea > eb ? ea - eb : eb - ea, sum = (ea < 0 ? -ea : ea) + (eb < 0 ? -eb : eb);
           this.mdif += (dif - this.mdif) * 0.001; this.msum += (sum - this.msum) * 0.001;
@@ -1167,7 +1200,7 @@ function VSEngineFactory() {
           if (this.mono > 0.001) eb += (mb[(this.mbw - 1 - mD) & 4095] - eb) * this.mono;
         }
         if ((ea > 0.008 || ea < -0.008 || eb > 0.008 || eb < -0.008) && xm > 0) this.extHold = hold; else if (this.extHold > 0) this.extHold--;
-        const xon = xm === 2 || (xm === 1 && this.extHold > 0);
+        const xon = xm >= 2 || (xm === 1 && this.extHold > 0);
         this.extOn = xon;
         let ta = 0, tb = 0;
         if (trOn) {
@@ -1183,7 +1216,7 @@ function VSEngineFactory() {
           else if (L.input || xin) {
             const a = (tin ? ta * trVol : ea) * L.gin, b2 = (tin ? tb * trVol : eb) * L.gin;
             L.ph += L.inc; if (L.ph >= 1) { L.ph -= Math.floor(L.ph); L.cyc++; }
-            this.xf(L, L.swap ? b2 : a, L.swap ? a : b2, 0, L.ph, t, 0); x = o[0]; y = o[1]; on = true;
+            this.xf(L, L.swap ? b2 : a, L.swap ? a : b2, xm === 3 && !tin ? (a + b2) * 0.5 * P[74] : 0, L.ph, t, 0); x = o[0]; y = o[1]; on = true;
           } else if (L.n > 0) {
             if (L.pe !== 0) { L.ph += L.inc * Math.exp(L.pe * 0.057762265046662105); L.pe *= L.kp; if (L.pe < 0.001 && L.pe > -0.001) L.pe = 0; } else L.ph += L.inc;
             if (L.ph >= 1) { L.ph -= Math.floor(L.ph); L.cyc++; }

@@ -312,6 +312,39 @@
     body.append(note('Eight slots per layer. Auto speed makes an effect move by itself: its main settings travel from zero to where you set them and back. At Off the effect stays still. Loops sets how many times the effect\'s motion runs before it rests: for ever, or 1 to 32 loops, counted again each time the timeline starts. Each slot keeps the same parameter addresses whichever effect is loaded, so a host can automate them.'));
   }
   /* Program chain: presets and scripts that follow one another after a set number of bars */
+  /* Global > Audio react: the pulse, and six routings from a band to a layer's size, rotation, position, level or any effect setting */
+  var RBANDS = ['Off', 'Whole level', 'Low', 'Mid', 'High'];
+  function reactTargets(l) {
+    var t = ['Size', 'Rotate X', 'Rotate Y', 'Rotate Z', 'Move X', 'Move Y', 'Move Z', 'Level'], b = 100 + l * 100;
+    for (var s = 0; s < 8; s++) {
+      var ty = Math.round(gp(b + 20 + s * 5)), fx = FX[ty], tn = ty && fx ? fx.name : 'empty';
+      for (var pi = 0; pi < 4; pi++) t.push('FX' + (s + 1) + ' ' + tn + ' · ' + (ty && fx && fx.p[pi] ? fx.p[pi][0] : 'setting ' + (pi + 1)));
+    }
+    return t;
+  }
+  function pick(a, id, label, opts, rebuild) {
+    var g = h('select', { id: id, 'aria-label': label }, opts.map(function (o) { return h('option', { value: o[0], selected: Math.round(gp(a)) === +o[0], text: o[1] }); }));
+    g.addEventListener('change', function () { setParam(a, +g.value); if (rebuild) buildInsp(); });
+    return g;
+  }
+  function reactBlock() {
+    var on = gp(66) >= 0.5, out = [h('div', { class: 'trio' }, toggle(66, 'Audio react', 'insp', 'grow'))];
+    if (!on) return h('div', { id: 'reactBox' }, out);
+    out.push(slider(67, 'Sensitivity', 'insp'), slider(68, 'Release', 'insp'), slider(69, 'Low to', 'insp'), slider(70, 'High from', 'insp'));
+    out.push(h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Pulse' }),
+      pick(71, 'reactPulseLayer', 'Layer that pulses', [[0, 'No layer'], [1, 'Layer 1'], [2, 'Layer 2'], [3, 'Layer 3'], [4, 'Layer 4'], [5, 'All layers']]),
+      pick(72, 'reactPulseBand', 'Band the pulse follows', [[0, 'Level'], [1, 'Low'], [2, 'Mid'], [3, 'High']])), slider(73, 'Amount', 'insp'));
+    for (var r = 0; r < 6; r++) (function (r) {
+      var q = 75 + r * 4, band = Math.round(gp(q)), l = Math.min(3, Math.max(0, Math.round(gp(q + 1)) - 1));
+      var row = h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Route ' + (r + 1) }),
+        pick(q, 'reactBand' + (r + 1), 'Route ' + (r + 1) + ' band', RBANDS.map(function (n, i) { return [i, n]; }), true),
+        band ? pick(q + 1, 'reactLayer' + (r + 1), 'Route ' + (r + 1) + ' layer', [[1, 'Layer 1'], [2, 'Layer 2'], [3, 'Layer 3'], [4, 'Layer 4']], true) : null);
+      out.push(row);
+      if (band) out.push(h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Moves' }), pick(q + 2, 'reactTarget' + (r + 1), 'Route ' + (r + 1) + ' target', reactTargets(l).map(function (n, i) { return [i, n]; }))),
+        slider(q + 3, 'Amount', 'insp'));
+    })(r);
+    return h('div', { id: 'reactBox' }, out);
+  }
   function maskBlock() {
     var rows = [0, 1, 2, 3].map(function (k) {
       var g = h('select', { id: 'maskBy' + (k + 1), 'aria-label': 'Layer ' + (k + 1) + ' masked by' }, [0, 1, 2, 3, 4].filter(function (v) { return v !== k + 1; }).map(function (v) { return h('option', { value: v, selected: Math.round(gp(62 + k)) === v, text: v ? 'Masked by layer ' + v : 'Not masked' }); }));
@@ -472,7 +505,8 @@
       note('Pick, for each layer, which layer cuts it. The masked layer then shows only what lies inside the masking layer\'s outline, so a small circle on layer 3 can cut a large object on layer 1, layer 2 or both. One layer can mask any number of layers. A Mask effect on the masking layer adds its own settings: keep outside, onto the edge, or the mask not drawn.'),
       sec('Program chain'), chainBlock(),
       sec('Input from Vektur Vortex'), (function () {
-        var g = h('select', { id: 'inMode', 'aria-label': 'Input from Vektur Vortex' }, [['0', 'Off'], ['1', 'Auto'], ['2', 'Always on']].map(function (o) { return h('option', { value: o[0], selected: Math.round(gp(21)) === +o[0], text: o[1] }); }));
+        var g = h('select', { id: 'inMode', 'aria-label': 'Input from Vektur Vortex' }, [['0', 'Off'], ['1', 'Auto'], ['2', 'Always on'], ['3', 'XY shape (with depth)']].map(function (o) { return h('option', { value: o[0], selected: Math.round(gp(21)) === +o[0], text: o[1] }); }));
+        g.addEventListener('change', function () { setTimeout(buildInsp, 0); });
         g.addEventListener('change', function () { setParam(21, +g.value); });
         var ly = h('select', { id: 'inLayer', 'aria-label': 'Layer that draws the input' }, [1, 2, 3, 4].map(function (k) { return h('option', { value: k, selected: Math.round(gp(22)) === k, text: 'Layer ' + k }); }));
         ly.addEventListener('change', function () { setParam(22, +ly.value); buildInsp(); });
@@ -482,6 +516,10 @@
         return h('div', null, h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Input' }), g, ly), slider(ib + 19, 'Input gain', 'insp'), h('div', { class: 'trio' }, toggle(ib + 76, 'Swap left and right', 'insp', 'grow')), st);
       })(),
       note('Left channel drives X (across), right channel drives Y (up). Auto: the chosen layer draws the incoming signal whenever one arrives and goes back to its own object when it stops. Load Vektur Sonic FX after Vektur Vortex in a host such as AUM, or open both apps side by side. The layer\'s Input gain and Swap settings apply.'),
+      Math.round(gp(21)) === 3 ? slider(74, 'Z depth', 'insp') : null,
+      Math.round(gp(21)) === 3 ? note('XY shape draws the input purely as a scope picture: left is X, right is Y, both always on, with no help for mono sound. Z depth lifts the picture into depth by the sum of left and right, so turning the layer (Rotate X and Y, or a Spin effect) shows it in 3D.') : null,
+      sec('Audio react'), reactBlock(),
+      note('Audio react listens to the input (the sound coming into Vektur Sonic FX, or the microphone in the app) and splits it into Low, Mid and High bands. Pulse makes a layer swell with the loudness of one band. Each Route sends a band to one layer\'s size, rotation (X, Y, Z), position (X, Y, Z), level, or any setting of its eight effects; Amount sets how far and which way. Low band up to and High band from set where the bands split. With Input on Off the layers keep their own shapes and simply react.'),
       sec('Camera'), h('div', { class: 'trio' }, toggle(10, 'Camera on', 'insp', 'grow'), toggle(11, 'L1', 'insp'), toggle(12, 'L2', 'insp'), toggle(13, 'L3', 'insp'), toggle(14, 'L4', 'insp')),
       slider(15, 'Height', 'insp'), slider(16, 'Distance', 'insp'), slider(17, 'Bank', 'insp'), slider(18, 'Axis Y', 'insp'), slider(19, 'Axis X', 'insp'), slider(20, 'Speed', 'insp'),
       note('The camera flies round the layers you pick, all together, with the Fly around script. Speed is in turns per bar, locked to the tempo. Height looks down from above or up from below, Distance sets how close it flies, Bank tilts the horizon. Axis Y is how much of the loop goes round; Axis X is how much goes over the top and underneath.'),

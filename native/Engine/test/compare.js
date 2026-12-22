@@ -121,6 +121,16 @@ run('input auto, nothing arriving', 60); setSig(0.6, 220, 330); run('input auto,
 send({ t: 'p', a: 21, v: 2, i: 1 }); send({ t: 'p', a: 22, v: 1, i: 1 }); setSig(0.4, 110, 165); run('input always on layer 1', 120); send({ t: 'p', a: 21, v: 0, i: 1 }); run('input off', 60); setSig(0, 0, 0);
 // mono input (left = right): drawn as a figure, Y a quarter cycle later
 send({ t: 'p', a: 21, v: 1, i: 1 }); send({ t: 'p', a: 22, v: 1, i: 1 }); setSig(0.5, 110, 110); run('mono input becomes a figure', 600); setSig(0.5, 110, 165); run('stereo again', 300); setSig(0, 0, 0); send({ t: 'p', a: 21, v: 0, i: 1 });
+// audio react: band envelopes pulse layer 1 and drive rotation, position, level and effect settings; XY shape input with depth
+{
+  const R = { 66: 1, 67: 1.5, 68: 0.12, 69: 200, 70: 2500, 71: 1, 72: 1, 73: 0.8,
+    75: 1, 76: 1, 77: 2, 78: 0.7, 79: 2, 80: 2, 81: 5, 82: -0.5, 83: 3, 84: 1, 85: 7, 86: -0.4, 87: 4, 88: 1, 89: 8, 90: 0.6, 91: 3, 92: 2, 93: 0, 94: 0.5, 95: 4, 96: 3, 97: 11, 98: 0.9 };
+  fresh(); send({ t: 'all', buf: base(Object.assign({ 120: 3, 121: 1, 122: 0.6, 123: 0.5, 124: 0.4 }, R)) }); send({ t: 'tab', l: 0, buf: table('Cube', 512), n: 512 });
+  send({ t: 'tab', l: 1, buf: table('Star', 256), n: 256 });
+  setSig(0.6, 80, 80); run('audio react, low tone', 300); setSig(0.5, 3000, 3100); run('audio react, high tone', 300); setSig(0.4, 600, 900); run('audio react, mid', 300); setSig(0, 0, 0); run('audio react, silence', 200);
+  send({ t: 'p', a: 21, v: 3, i: 1 }); send({ t: 'p', a: 22, v: 1, i: 1 }); send({ t: 'p', a: 74, v: 1.5, i: 1 }); send({ t: 'p', a: 107, v: 40, i: 1 });
+  setSig(0.5, 220, 330); run('input XY shape with depth', 300); setSig(0, 0, 0); send({ t: 'p', a: 21, v: 0, i: 1 }); send({ t: 'p', a: 66, v: 0, i: 1 });
+}
 // 4i. Duplicate layouts and Z motion, the new Grid position moves, Explode, Cinematic and Polar warp
 {
   const fx = (slot, type, p1, p2, p3, p4, extra) => { const b = 100, o = b + 20 + slot * 5, q = { [o]: type, [o + 1]: 1, [o + 2]: p1, [o + 3]: p2, [o + 4]: p3, [b + 89 + slot]: p4 }; return Object.assign(q, extra || {}); };
