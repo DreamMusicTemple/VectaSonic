@@ -487,7 +487,7 @@ function VSEngineFactory() {
       /* mono input: a short history, how alike left and right are, and how far it has turned into a figure */
       this.mbuf = new Float32Array(4096); this.mbw = 0; this.mdif = 0; this.msum = 0; this.mono = 0;
       /* Audio react: two crossover filters and four envelope followers (whole level, low, mid, high) on the input */
-      this.rlp1 = 0; this.rlp2 = 0; this.renv = new Float64Array(4); this.rlev = new Float64Array(4);
+      this.rlp1 = 0; this.rlp2 = 0; this.renv = new Float64Array(4); this.rlev = new Float64Array(4); this.rsm = new Float64Array(4);
       this.budget = 600000;   /* script work allowed per second, in loop steps plus function calls */
       /* the timeline lives in the engine: automation lanes, notes and script pins play here, in time with the audio */
       this.song = { bars: 16, loopOn: false, loopA: 0, loopB: 4, lanes: [], notes: [[], [], [], []] };
@@ -1087,8 +1087,8 @@ function VSEngineFactory() {
        setting. The changes go into this block's working settings only (P is refilled from the stored values every block). */
     react(n, iL, iR) {
       const P = this.P, sr = this.sr, e = this.renv, lv = this.rlev;
-      if (P[66] < 0.5) { lv[0] = lv[1] = lv[2] = lv[3] = 0; return; }
-      const cl = 1 - Math.exp(-TAU * P[69] / sr), ch = 1 - Math.exp(-TAU * P[70] / sr), at = 1 - Math.exp(-1 / (sr * 0.004)), rl = 1 - Math.exp(-1 / (sr * Math.max(0.01, P[68])));
+      if (P[66] < 0.5) { lv[0] = lv[1] = lv[2] = lv[3] = 0; this.rsm.fill(0); return; }
+      const cl = 1 - Math.exp(-TAU * P[69] / sr), ch = 1 - Math.exp(-TAU * P[70] / sr), at = 1 - Math.exp(-1 / (sr * 0.01)), rl = 1 - Math.exp(-1 / (sr * Math.max(0.01, P[68])));
       for (let i = 0; i < n; i++) {
         const x = iL ? (iL[i] + (iR ? iR[i] : iL[i])) * 0.5 : 0;
         this.rlp1 += (x - this.rlp1) * cl; this.rlp2 += (x - this.rlp2) * ch;
@@ -1097,7 +1097,9 @@ function VSEngineFactory() {
         e[2] += (v2 - e[2]) * (v2 > e[2] ? at : rl); e[3] += (v3 - e[3]) * (v3 > e[3] ? at : rl);
       }
       const g = P[67], KN = [2.5, 3, 4, 6];
-      for (let j = 0; j < 4; j++) { const v = e[j] * g * KN[j]; lv[j] = v > 1.5 ? 1.5 : v; }
+      /* Glide (global 99): every band eases toward its new value over about that many seconds, so motion flows */
+      const gk = 1 - Math.exp(-n / (sr * Math.max(0.005, P[99]))), sm = this.rsm;
+      for (let j = 0; j < 4; j++) { const v = e[j] * g * KN[j]; sm[j] += ((v > 1.5 ? 1.5 : v) - sm[j]) * gk; lv[j] = sm[j]; }
       const clampP = (a, lo, hi) => { P[a] = P[a] < lo ? lo : P[a] > hi ? hi : P[a]; };
       /* pulse: size swells with the chosen band */
       const pl = Math.round(P[71]), pb = Math.min(3, Math.max(0, Math.round(P[72])));

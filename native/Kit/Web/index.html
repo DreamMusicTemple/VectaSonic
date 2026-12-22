@@ -829,7 +829,7 @@ function VSEngineFactory() {
       /* mono input: a short history, how alike left and right are, and how far it has turned into a figure */
       this.mbuf = new Float32Array(4096); this.mbw = 0; this.mdif = 0; this.msum = 0; this.mono = 0;
       /* Audio react: two crossover filters and four envelope followers (whole level, low, mid, high) on the input */
-      this.rlp1 = 0; this.rlp2 = 0; this.renv = new Float64Array(4); this.rlev = new Float64Array(4);
+      this.rlp1 = 0; this.rlp2 = 0; this.renv = new Float64Array(4); this.rlev = new Float64Array(4); this.rsm = new Float64Array(4);
       this.budget = 600000;   /* script work allowed per second, in loop steps plus function calls */
       /* the timeline lives in the engine: automation lanes, notes and script pins play here, in time with the audio */
       this.song = { bars: 16, loopOn: false, loopA: 0, loopB: 4, lanes: [], notes: [[], [], [], []] };
@@ -1429,8 +1429,8 @@ function VSEngineFactory() {
        setting. The changes go into this block's working settings only (P is refilled from the stored values every block). */
     react(n, iL, iR) {
       const P = this.P, sr = this.sr, e = this.renv, lv = this.rlev;
-      if (P[66] < 0.5) { lv[0] = lv[1] = lv[2] = lv[3] = 0; return; }
-      const cl = 1 - Math.exp(-TAU * P[69] / sr), ch = 1 - Math.exp(-TAU * P[70] / sr), at = 1 - Math.exp(-1 / (sr * 0.004)), rl = 1 - Math.exp(-1 / (sr * Math.max(0.01, P[68])));
+      if (P[66] < 0.5) { lv[0] = lv[1] = lv[2] = lv[3] = 0; this.rsm.fill(0); return; }
+      const cl = 1 - Math.exp(-TAU * P[69] / sr), ch = 1 - Math.exp(-TAU * P[70] / sr), at = 1 - Math.exp(-1 / (sr * 0.01)), rl = 1 - Math.exp(-1 / (sr * Math.max(0.01, P[68])));
       for (let i = 0; i < n; i++) {
         const x = iL ? (iL[i] + (iR ? iR[i] : iL[i])) * 0.5 : 0;
         this.rlp1 += (x - this.rlp1) * cl; this.rlp2 += (x - this.rlp2) * ch;
@@ -1439,7 +1439,9 @@ function VSEngineFactory() {
         e[2] += (v2 - e[2]) * (v2 > e[2] ? at : rl); e[3] += (v3 - e[3]) * (v3 > e[3] ? at : rl);
       }
       const g = P[67], KN = [2.5, 3, 4, 6];
-      for (let j = 0; j < 4; j++) { const v = e[j] * g * KN[j]; lv[j] = v > 1.5 ? 1.5 : v; }
+      /* Glide (global 99): every band eases toward its new value over about that many seconds, so motion flows */
+      const gk = 1 - Math.exp(-n / (sr * Math.max(0.005, P[99]))), sm = this.rsm;
+      for (let j = 0; j < 4; j++) { const v = e[j] * g * KN[j]; sm[j] += ((v > 1.5 ? 1.5 : v) - sm[j]) * gk; lv[j] = sm[j]; }
       const clampP = (a, lo, hi) => { P[a] = P[a] < lo ? lo : P[a] > hi ? hi : P[a]; };
       /* pulse: size swells with the chosen band */
       const pl = Math.round(P[71]), pb = Math.min(3, Math.max(0, Math.round(P[72])));
@@ -6775,6 +6777,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
   P(72, 'react.pulseBand', 'Pulse band', 0, 3, 0, { disc: 1, dec: 0, short: 'Pulse band' });
   P(73, 'react.pulseAmount', 'Pulse amount', 0, 2, 0.5, { dec: 2, short: 'Pulse' });
   P(74, 'input.zGain', 'Input Z depth', 0, 2, 1, { dec: 2, short: 'Z depth' });
+  P(99, 'react.glide', 'React glide', 0, 1, 0.15, { unit: ' s', dec: 2, short: 'Glide' });
   for (var rm0 = 0; rm0 < 6; rm0++) {
     P(75 + rm0 * 4, 'react.route' + (rm0 + 1) + '.band', 'React ' + (rm0 + 1) + ' band', 0, 4, 0, { disc: 1, dec: 0, short: 'Band' });
     P(76 + rm0 * 4, 'react.route' + (rm0 + 1) + '.layer', 'React ' + (rm0 + 1) + ' layer', 1, 4, 1, { disc: 1, dec: 0, short: 'Layer' });
@@ -7024,8 +7027,17 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     send({ t: 'trackBegin', n: n, sr: ab.sampleRate });
     for (var off = 0; off < n; off += step) { var k = Math.min(step, n - off), b = new Float32Array(2 * k); b.set(L.subarray(off, off + k)); b.set(R.subarray(off, off + k), k); send({ t: 'trackPart', off: off, buf: b }); }
   }
+  /* In the app and plug-ins the sound runs in the native engine and this page has no audio context of its own, so files
+     are decoded with an offline one made just for reading audio (at 48 kHz; the engine resamples to its own rate). */
+  var DEC = null;
+  function decoder() {
+    if (ctx) return ctx;
+    if (!DEC) { var OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext; if (OAC) try { DEC = new OAC(2, 48000, 48000); } catch (e) { DEC = null; } }
+    return DEC;
+  }
   function trackLoad(name, bytes, store) {
-    if (!ctx) { TRACK.msg = 'Start the sound first, then load the audio.'; hooks.track(); return; }
+    var dc = decoder();
+    if (!dc) { TRACK.msg = 'Audio files cannot be read here.'; hooks.track(); return; }
     TRACK.busy = true; TRACK.msg = 'Reading ' + name + '…'; hooks.track();
     var done = function (ab) {
       if (ab.duration > 480) throw new Error('That audio is longer than 8 minutes. Use a shorter file.');
@@ -7035,7 +7047,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       if (store) dbDo('readwrite', function (st) { return st.put({ name: name, bytes: bytes }, 'track'); }).catch(function () { TRACK.msg += ' (It could not be kept for next time.)'; hooks.track(); });
     };
     var fail = function (e) { TRACK.busy = false; TRACK.msg = (e && e.message && /8 minutes/.test(e.message)) ? e.message : 'That file could not be read as audio. Try WAV, AIFF, MP3 or M4A.'; hooks.track(); };
-    try { var pr = ctx.decodeAudioData(bytes.slice(0), function (ab) { try { done(ab); } catch (e) { fail(e); } }, fail); if (pr && pr.then) pr.then(function () {}, function () {}); } catch (e) { fail(e); }
+    try { var pr = dc.decodeAudioData(bytes.slice(0), function (ab) { try { done(ab); } catch (e) { fail(e); } }, fail); if (pr && pr.then) pr.then(function () {}, function () {}); } catch (e) { fail(e); }
   }
   function trackRestore() { if (TRACK.buf) { trackSend(); return; } dbDo('readonly', function (st) { return st.get('track'); }).then(function (v) { if (v && v.bytes) trackLoad(v.name || 'Audio', v.bytes, false); }, function () { /* no storage here */ }); }
   function trackRemove() { TRACK.name = ''; TRACK.buf = null; TRACK.env = null; TRACK.msg = ''; send({ t: 'trackClear' }); dbDo('readwrite', function (st) { return st.delete('track'); }).catch(function () {}); hooks.track(); }
@@ -7134,7 +7146,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     pinSig = ['', '', '', '']; songNow();
   }
   function startAudio() {
-    if (NATIVE) { started = true; audioMode = 'native'; pushAll(); return Promise.resolve(); }
+    if (NATIVE) { started = true; audioMode = 'native'; pushAll(); trackRestore(); return Promise.resolve(); }
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return Promise.reject(new Error('Sound is not available here.'));
     if (ctx) { try { if (spNode) { spNode.onaudioprocess = null; spNode.disconnect(); } if (node) node.disconnect(); ctx.close(); } catch (e) { /* already closed */ } }
@@ -7259,6 +7271,67 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     if (S.view === 'quad') { var w = (W - 2 * p - g) / 2, hh = (H - 2 * p - g) / 2; return [[p, p, w, hh], [p + w + g, p, w, hh], [p, p + hh + g, w, hh], [p + w + g, p + hh + g, w, hh]]; }
     return [[p, p, W - 2 * p, H - 2 * p]];
   }
+  /* ---------- GPU scope (WebGL) ----------
+     Every line segment of a trace goes to the GPU in one batch: each segment is a quad whose pixels are lit by their
+     distance from the segment (a sharp core pass and a soft glow pass), added together like phosphor. Persistence is a
+     translucent black quad over the kept picture. The same segments, buckets, colours and brightness as the 2D canvas
+     (kept as the fallback), at far less cost on a large iPad screen. */
+  var GLS = null;
+  function glInit(cv) {
+    var g = null;
+    try { g = cv.getContext('webgl', { alpha: false, antialias: false, preserveDrawingBuffer: true, premultipliedAlpha: false, powerPreference: 'high-performance' }); } catch (e) { g = null; }
+    if (!g) return null;
+    var ext = g.getExtension('ANGLE_instanced_arrays'); if (!ext) return null;
+    function sh(type, src) { var o = g.createShader(type); g.shaderSource(o, src); g.compileShader(o); if (!g.getShaderParameter(o, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(o)); return o; }
+    function prog(vs, fs) { var o = g.createProgram(); g.attachShader(o, sh(g.VERTEX_SHADER, vs)); g.attachShader(o, sh(g.FRAGMENT_SHADER, fs)); g.linkProgram(o); if (!g.getProgramParameter(o, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(o)); return o; }
+    try {
+      var line = prog(
+        'attribute vec2 corner; attribute vec4 seg; attribute vec4 col; attribute vec2 wf; uniform vec2 res;' +
+        'varying vec2 vp; varying vec4 vseg; varying vec4 vcol; varying vec3 vw;' +
+        'void main(){ vec2 a = seg.xy, b = seg.zw, d = b - a; float len = length(d); vec2 dir = len > 0.0001 ? d / len : vec2(1.0, 0.0); vec2 nrm = vec2(-dir.y, dir.x);' +
+        ' float hw = wf.x + 1.0; float rnd = (len < 2.0 * wf.x || wf.y > 0.5) ? 1.0 : 0.0;' +
+        ' vec2 pos = mix(a, b, corner.x) + dir * (corner.x * 2.0 - 1.0) * hw * rnd + nrm * corner.y * hw;' +
+        ' vp = pos; vseg = seg; vcol = col; vw = vec3(wf.x, wf.y, rnd); gl_Position = vec4(pos.x / res.x * 2.0 - 1.0, 1.0 - pos.y / res.y * 2.0, 0.0, 1.0); }',
+        'precision highp float; varying vec2 vp; varying vec4 vseg; varying vec4 vcol; varying vec3 vw;' +
+        'void main(){ vec2 pa = vp - vseg.xy, ba = vseg.zw - vseg.xy; float h = dot(pa, ba) / max(dot(ba, ba), 0.000001); h = vw.z > 0.5 ? clamp(h, 0.0, 1.0) : h;' +
+        ' float d = length(pa - ba * h), a = vw.y > 0.5 ? pow(max(0.0, 1.0 - d / vw.x), 2.0) : clamp(vw.x + 0.5 - d, 0.0, 1.0);' +
+        ' gl_FragColor = vec4(vcol.rgb, vcol.a * a); }');
+      var fill = prog('attribute vec2 corner; void main(){ gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0); }', 'precision mediump float; uniform vec4 c; void main(){ gl_FragColor = c; }');
+    } catch (e) { return null; }
+    var quad = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, quad);
+    g.bufferData(g.ARRAY_BUFFER, new Float32Array([0, -1, 1, -1, 0, 1, 0, 1, 1, -1, 1, 1]), g.STATIC_DRAW);
+    var full = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, full); g.bufferData(g.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]), g.STATIC_DRAW);
+    var inst = g.createBuffer();
+    return { g: g, ext: ext, line: line, fill: fill, quad: quad, full: full, inst: inst, data: new Float32Array(10 * 16384), n: 0,
+      L: { corner: g.getAttribLocation(line, 'corner'), seg: g.getAttribLocation(line, 'seg'), col: g.getAttribLocation(line, 'col'), wf: g.getAttribLocation(line, 'wf'), res: g.getUniformLocation(line, 'res') },
+      F: { corner: g.getAttribLocation(fill, 'corner'), c: g.getUniformLocation(fill, 'c') } };
+  }
+  function glFill(r, gg, b, a, sub) {
+    var G = GLS, g = G.g; g.useProgram(G.fill); g.bindBuffer(g.ARRAY_BUFFER, G.full);
+    g.enableVertexAttribArray(G.F.corner); g.vertexAttribPointer(G.F.corner, 2, g.FLOAT, false, 0, 0); G.ext.vertexAttribDivisorANGLE(G.F.corner, 0);
+    g.disable(g.SCISSOR_TEST); g.enable(g.BLEND);
+    if (sub) { g.blendEquation(g.FUNC_REVERSE_SUBTRACT); g.blendFunc(g.ONE, g.ONE); } else { g.blendEquation(g.FUNC_ADD); g.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA); }
+    g.uniform4f(G.F.c, r, gg, b, a); g.drawArrays(g.TRIANGLES, 0, 6); g.blendEquation(g.FUNC_ADD);
+  }
+  function glPush(x0, y0, x1, y1, r, gg, b, a, hw, soft) {
+    var G = GLS, d = G.data, k = G.n * 10;
+    if (k + 10 > d.length) { var nd = new Float32Array(d.length * 2); nd.set(d); G.data = d = nd; }
+    d[k] = x0; d[k + 1] = y0; d[k + 2] = x1; d[k + 3] = y1; d[k + 4] = r; d[k + 5] = gg; d[k + 6] = b; d[k + 7] = a; d[k + 8] = hw; d[k + 9] = soft; G.n++;
+  }
+  function glFlush(rect) {
+    var G = GLS, g = G.g, L = G.L; if (!G.n) return;
+    g.useProgram(G.line); g.uniform2f(L.res, Scope.W, Scope.H);
+    g.enable(g.SCISSOR_TEST); g.scissor(Math.floor(rect[0]), Math.floor(Scope.H - rect[1] - rect[3]), Math.ceil(rect[2]), Math.ceil(rect[3]));
+    g.enable(g.BLEND); g.blendEquation(g.FUNC_ADD); g.blendFunc(g.SRC_ALPHA, g.ONE);
+    g.bindBuffer(g.ARRAY_BUFFER, G.quad); g.enableVertexAttribArray(L.corner); g.vertexAttribPointer(L.corner, 2, g.FLOAT, false, 0, 0); G.ext.vertexAttribDivisorANGLE(L.corner, 0);
+    g.bindBuffer(g.ARRAY_BUFFER, G.inst); g.bufferData(g.ARRAY_BUFFER, G.data.subarray(0, G.n * 10), g.STREAM_DRAW);
+    [[L.seg, 4, 0], [L.col, 4, 16], [L.wf, 2, 32]].forEach(function (q) { g.enableVertexAttribArray(q[0]); g.vertexAttribPointer(q[0], q[1], g.FLOAT, false, 40, q[2]); G.ext.vertexAttribDivisorANGLE(q[0], 1); });
+    G.ext.drawArraysInstancedANGLE(g.TRIANGLES, 0, 6, G.n);
+    G.n = 0;
+  }
+  /* hue (degrees), lightness (%) to 0..1 RGB, as hsl(h, 100%, l) */
+  var hslOut = [0, 0, 0];
+  function hsl(h, l) { l /= 100; var a = Math.min(l, 1 - l); for (var i = 0; i < 3; i++) { var n = [0, 8, 4][i], k = (n + h / 30) % 12; hslOut[i] = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); } return hslOut; }
   function drawTrace(buf, ch, r, hue, bright) {
     var c = Scope.c, an = gp(2), dpr = Scope.dpr, xs = ch < 4 ? ch * 3 * VB : 12 * VB, ys = xs + VB, bs = ch < 4 ? xs + 2 * VB : -1;
     var blankOn = ch < 4 && gp(LB(ch) + 15) >= 0.5;
@@ -7283,9 +7356,24 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       px = x; py = y; ok = true;
     }
     last.x = px; last.y = py; last.ok = ok;
+    var th = gp(5) * dpr * 0.75 * (1 + an * 0.4), glow = Math.min(1, gp(4) + an * 0.3), light = 55 + an * 10, core = Math.min(1, Scope.fade * 1.7 + 0.08);
+    if (GLS) {
+      for (var gpass = 0; gpass < 2; gpass++) {
+        if (gpass === 0 && glow < 0.03) continue;
+        var hwid = (gpass === 0 ? th * (2 + 3.5 * glow) : th) / 2;
+        for (b = 0; b < 7; b++) for (hb = 0; hb < HB; hb++) {
+          q = b * 8 + hb; var gn = cnt[q]; if (!gn) continue;
+          var gal = Math.min(1, (b === 6 ? (an - 0.6) * 0.15 : (b + 0.6) / 6) * bright * core * (gpass === 0 ? 0.16 * glow * 2.2 : 1));
+          var ghh = HB > 1 ? (((hue + gspread * ((hb + 0.5) / 8 - 0.5) + gdrift) % 360) + 360) % 360 : hue, rgb = hsl(ghh, light), cr = rgb[0], cg = rgb[1], cb = rgb[2];
+          s = seg[q];
+          for (k = 0; k < gn * 4; k += 4) glPush(s[k], s[k + 1], s[k + 2], s[k + 3], cr, cg, cb, gal, Math.max(0.5, hwid), gpass === 0 ? 1 : 0);
+        }
+      }
+      glFlush(r);
+      return;
+    }
     c.save(); c.beginPath(); c.rect(r[0], r[1], r[2], r[3]); c.clip();
     c.globalCompositeOperation = 'lighter'; c.lineCap = 'round';
-    var th = gp(5) * dpr * 0.75 * (1 + an * 0.4), glow = Math.min(1, gp(4) + an * 0.3), light = 55 + an * 10, core = Math.min(1, Scope.fade * 1.7 + 0.08);
     for (var pass = 0; pass < 2; pass++) {
       if (pass === 0 && glow < 0.03) continue;
       c.lineWidth = pass === 0 ? th * (2 + 3.5 * glow) : th;
@@ -7321,7 +7409,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
   }
   function render(now) {
     tickTimeline(); tickAnim(); tickChain();
-    var c = Scope.c; if (!c) return;
+    var c = Scope.c; if (!c && !GLS) return;
     now = now || performance.now();
     var step = perfStep(), minGap = 1000 / PERF_STEPS[step].fps;
     var need = scopeMask();
@@ -7334,14 +7422,14 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       Scope.dirty = false;
       var cv = Scope.cv, rc = cv.getBoundingClientRect(), dpr = Math.min(PERF_STEPS[step].dpr, window.devicePixelRatio || 1);
       Scope.dpr = dpr; Scope.W = cv.width = Math.max(2, Math.round(rc.width * dpr)); Scope.H = cv.height = Math.max(2, Math.round(rc.height * dpr));
-      c.fillStyle = '#000'; c.fillRect(0, 0, Scope.W, Scope.H);
+      if (GLS) { GLS.g.viewport(0, 0, Scope.W, Scope.H); GLS.g.clearColor(0, 0, 0, 1); GLS.g.disable(GLS.g.SCISSOR_TEST); GLS.g.clear(GLS.g.COLOR_BUFFER_BIT); }
+      else { c.fillStyle = '#000'; c.fillRect(0, 0, Scope.W, Scope.H); }
       Scope.last.forEach(function (o) { o.ok = false; });
     }
     var an = gp(2), pers = Math.min(1, gp(3) * 0.8 + an * 0.3);
-    c.globalCompositeOperation = 'source-over';
     Scope.fade = 1 - Math.pow(1 - (0.6 - 0.53 * pers), frames60);
-    c.fillStyle = 'rgba(0,0,0,' + Scope.fade.toFixed(3) + ')';
-    c.fillRect(0, 0, Scope.W, Scope.H);
+    if (GLS) { glFill(0, 0, 0, Scope.fade, false); glFill(1.5 / 255, 1.5 / 255, 1.5 / 255, 1, true); }   /* the second takes away the last dim residue 8-bit fading leaves */
+    else { c.globalCompositeOperation = 'source-over'; c.fillStyle = 'rgba(0,0,0,' + Scope.fade.toFixed(3) + ')'; c.fillRect(0, 0, Scope.W, Scope.H); }
     var R = rects(), q = Scope.q, l;
     for (var j = 0; j < q.length; j++) {
       var buf = q[j];
@@ -8064,7 +8152,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
   function reactBlock() {
     var on = gp(66) >= 0.5, out = [h('div', { class: 'trio' }, toggle(66, 'Audio react', 'insp', 'grow'))];
     if (!on) return h('div', { id: 'reactBox' }, out);
-    out.push(slider(67, 'Sensitivity', 'insp'), slider(68, 'Release', 'insp'), slider(69, 'Low to', 'insp'), slider(70, 'High from', 'insp'));
+    out.push(slider(67, 'Sensitivity', 'insp'), slider(99, 'Glide', 'insp'), slider(68, 'Release', 'insp'), slider(69, 'Low to', 'insp'), slider(70, 'High from', 'insp'));
     out.push(h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Pulse' }),
       pick(71, 'reactPulseLayer', 'Layer that pulses', [[0, 'No layer'], [1, 'Layer 1'], [2, 'Layer 2'], [3, 'Layer 3'], [4, 'Layer 4'], [5, 'All layers']]),
       pick(72, 'reactPulseBand', 'Band the pulse follows', [[0, 'Level'], [1, 'Low'], [2, 'Mid'], [3, 'High']])), slider(73, 'Amount', 'insp'));
@@ -8943,7 +9031,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     ['Looping a section', ['Drag across the bar numbers, in the timeline or the piano roll, to loop any section from one bar up. The Loop button turns it off and on. Everything outside the loop is dimmed in every automation lane and in the piano roll, and notes and automation both follow the loop.']],
     ['Live code', ['Choose Live code script in the library and open Code. Define vec2 point(float t) and return one point of the shape for t from 0 to TAU.', 'Declare sliders with slider name(min, max, start); they appear under the code and in the Mod tab. Errors show the line number while the last good version keeps running.', 'A script can read other objects: shape(0, t) is the layer\'s own object and shape(1, t) to shape(4, t) are the shapes added to the layer, each at phase t from 0 to 1. shapegap(k, t) is 1 where that outline jumps (set pen = 0 there), shapes() counts the added shapes, and layerpos() gives the layer\'s Translate X, Y and Z.']],
     ['Vektur Vortex input', ['Vektur Sonic can draw the sound of Vektur Vortex: its left channel moves the beam across (X) and its right channel moves it up and down (Y). The setting is Global > Input from Vektur Vortex: Off, Auto (the default), Always on or XY shape (with depth), and the layer that draws it. In Auto the layer shows the incoming sound whenever there is any, and goes back to its own object when it stops. Input gain and Swap left and right are there too. The same setting works for any sound coming into Vektur Sonic FX in a host, not only Vortex.', 'In a host such as AUM: load Vektur Vortex, then Vektur Sonic FX as an effect after it in the same chain. (Vektur Sonic, without FX, is the instrument version, which has no audio input.) In Vortex, open the Scope and tap SEND TO VEKTUR SONIC so the two channels are kept apart.', 'Both apps on their own: open them side by side (Split View or Stage Manager). The two apps link by themselves, so nothing else is needed.', 'A mono sound puts the same signal on both channels, which on its own would draw only a diagonal line. In Auto and Always on, Vektur Sonic notices this and draws Y from the same sound a quarter cycle later (timed to the drawing layer\'s Frequency), so a pure tone draws a circle and real sounds draw loops. Stereo sounds are drawn as they are.', 'XY shape (with depth) draws the input purely as a scope picture, as on an oscilloscope: left is X, right is Y, always on, with no help for mono sound. Z depth (shown under the setting) lifts the picture into depth by the sum of left and right, so rotating the layer, or a Spin effect, shows it in 3D. Use it for sound made as oscilloscope art.', 'To keep your own shapes and have them move with the sound instead, set Input to Off and use Audio react.']],
-    ['Audio react', ['Global > Audio react makes the layers move with the input: the sound coming into Vektur Sonic FX in a host, or the microphone or Vektur Vortex in the app. It splits the sound into three bands: Low (up to the Low to setting, 200 Hz at first), High (from the High from setting, 2500 Hz at first) and Mid in between, and also follows the Level of the whole sound. Sensitivity sets how strongly everything reacts; Release sets how quickly movement falls back after each hit.', 'Pulse makes one layer, or all of them, swell in size with the Level or with one band. Amount sets how far.', 'Six Routes each send a band (or the Level) to one layer and move one thing: Size, Rotate X, Y or Z, Move X, Y or Z, Level, or any setting of that layer\'s eight effects (listed by effect and setting name, for example FX1 Spin · Speed). Amount sets how far, and a negative Amount moves the other way. For example: Low to layer 1 Size for a kick that thumps the shape; High to layer 2 Rotate Z for hi-hats that twist it; Mid to an Explode Distance so the object bursts with the melody.', 'The bands are gentle, so a deep sound also shows a little in Mid. Audio react changes only what you see and hear at that moment: the sliders do not move and your saved settings are never changed. Input can stay on Off, so the layers keep their own shapes and simply react.']],
+    ['Audio react', ['Global > Audio react makes the layers move with the input: the sound coming into Vektur Sonic FX in a host, or the microphone or Vektur Vortex in the app. It splits the sound into three bands: Low (up to the Low to setting, 200 Hz at first), High (from the High from setting, 2500 Hz at first) and Mid in between, and also follows the Level of the whole sound. Sensitivity sets how strongly everything reacts. Glide smooths every movement so it eases in and out instead of jumping (0.15 s at first; raise it for slower, floating motion). Release sets how quickly the bands fall back after each hit.', 'Pulse makes one layer, or all of them, swell in size with the Level or with one band. Amount sets how far.', 'Six Routes each send a band (or the Level) to one layer and move one thing: Size, Rotate X, Y or Z, Move X, Y or Z, Level, or any setting of that layer\'s eight effects (listed by effect and setting name, for example FX1 Spin · Speed). Amount sets how far, and a negative Amount moves the other way. For example: Low to layer 1 Size for a kick that thumps the shape; High to layer 2 Rotate Z for hi-hats that twist it; Mid to an Explode Distance so the object bursts with the melody.', 'The bands are gentle, so a deep sound also shows a little in Mid. Audio react changes only what you see and hear at that moment: the sliders do not move and your saved settings are never changed. Input can stay on Off, so the layers keep their own shapes and simply react.']],
     ['Colours', ['Global > Colours changes the colour scheme of the panels: Phosphor (green), Amber, Ice and Synthwave. The traces keep the colours set for each layer in the Colour tab. The choice is kept on this device and does not change presets.']],
     ['Function plots', ['The Function plots scripts draw graphs the way a lab scope or a maths film does: axes with arrowheads and a curve. Function plotter writes each curve on with a bright pen and morphs through line, rise, wave, damped wave, decay and peak, on corner or crossed axes. Damped wave plot rings and dies away on every pluck; Resonance peak breathes with the bar; Wave on axes steps through frequencies on the beat; Axes in space turns the whole graph in 3D.']],
     ['Infinite zooms, waves and hidden objects', ['Droste spiral zooms into rings of polygons for ever; Wave tunnel flies wavy rings toward you; Endless ocean rolls rows of waves toward you with nearer waves hiding those behind; Standing waves shows two travelling waves and their sum. Peekaboo hill, Behind bars and Eclipse hide parts of any object behind a hill, bars or a passing disc. Each has presets of the same name or nearby in the Presets window.']],
@@ -9167,7 +9255,12 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
   bind(2, function () { $('#vig').style.opacity = (gp(2) * 0.75).toFixed(2); }, 'perm');
 
   /* ---------- start-up ---------- */
-  Scope.cv = $('#scope'); Scope.c = Scope.cv.getContext('2d');
+  Scope.cv = $('#scope');
+  /* the GPU scope where WebGL works (the app and plug-ins on iPhone and iPad); the 2D canvas otherwise */
+  GLS = window.VS_NO_GL ? null : glInit(Scope.cv);
+  Scope.c = GLS ? null : Scope.cv.getContext('2d');
+  Scope.cv.addEventListener('webglcontextlost', function (e) { e.preventDefault(); });
+  Scope.cv.addEventListener('webglcontextrestored', function () { GLS = glInit(Scope.cv); Scope.dirty = true; });
   $('#wrap').addEventListener('pointerdown', function () { if (S.ui.fs && S.ui.hide) { S.ui.hide = false; layout(); } });
   buildKeys(); refreshAll();
   window.addEventListener('resize', layout);

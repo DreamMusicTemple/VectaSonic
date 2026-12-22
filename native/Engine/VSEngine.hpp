@@ -67,7 +67,7 @@ public:
     float lv[NL] = { 0, 0, 0, 0 };
     double extHold = 0; bool extOn = false;
     float mbuf[4096] = { 0 }; int mbw = 0; double mdif = 0, msum = 0, mono = 0;   // mono input turned into a figure
-    double rlp1 = 0, rlp2 = 0, renv[4] = { 0, 0, 0, 0 }, rlev[4] = { 0, 0, 0, 0 };   // Audio react: crossovers and band envelopes
+    double rlp1 = 0, rlp2 = 0, renv[4] = { 0, 0, 0, 0 }, rlev[4] = { 0, 0, 0, 0 }, rsm[4] = { 0, 0, 0, 0 };   // Audio react: crossovers and band envelopes
     bool loopReset = false;
     int tm[NL] = { -1, -1, -1, -1 }; double mkX[256] = { 0 };   // which layer masks each layer
     // the audio track: the samples belong to the caller (VSAudioUnit keeps them), the engine only reads them
@@ -219,8 +219,8 @@ public:
     // Audio react (globals 66 to 98): band loudness pulses a layer's size and drives six routings; only this block's P changes
     void react(int n, const float* iL, const float* iR) {
         double* e = renv; double* lv = rlev;
-        if (P[66] < 0.5) { lv[0] = lv[1] = lv[2] = lv[3] = 0; return; }
-        const double cl = 1 - std::exp(-TAU * P[69] / sr), ch = 1 - std::exp(-TAU * P[70] / sr), at = 1 - std::exp(-1 / (sr * 0.004)), rl = 1 - std::exp(-1 / (sr * std::max(0.01, (double)P[68])));
+        if (P[66] < 0.5) { lv[0] = lv[1] = lv[2] = lv[3] = 0; rsm[0] = rsm[1] = rsm[2] = rsm[3] = 0; return; }
+        const double cl = 1 - std::exp(-TAU * P[69] / sr), ch = 1 - std::exp(-TAU * P[70] / sr), at = 1 - std::exp(-1 / (sr * 0.01)), rl = 1 - std::exp(-1 / (sr * std::max(0.01, (double)P[68])));
         for (int i = 0; i < n; i++) {
             const double x = iL ? ((double)iL[i] + (double)(iR ? iR[i] : iL[i])) * 0.5 : 0;
             rlp1 += (x - rlp1) * cl; rlp2 += (x - rlp2) * ch;
@@ -229,7 +229,9 @@ public:
             e[2] += (v2 - e[2]) * (v2 > e[2] ? at : rl); e[3] += (v3 - e[3]) * (v3 > e[3] ? at : rl);
         }
         const double g = P[67]; static const double KN[4] = { 2.5, 3, 4, 6 };
-        for (int j = 0; j < 4; j++) { const double v = e[j] * g * KN[j]; lv[j] = v > 1.5 ? 1.5 : v; }
+        // Glide (global 99): every band eases toward its new value, so motion flows
+        const double gk = 1 - std::exp(-n / (sr * std::max(0.005, (double)P[99])));
+        for (int j = 0; j < 4; j++) { const double v = e[j] * g * KN[j]; rsm[j] += ((v > 1.5 ? 1.5 : v) - rsm[j]) * gk; lv[j] = rsm[j]; }
         auto clampP = [&](int a, double lo, double hi) { P[a] = P[a] < lo ? (float)lo : P[a] > hi ? (float)hi : P[a]; };
         const int pl = (int)jsRound(P[71]), pb = std::min(3, std::max(0, (int)jsRound(P[72])));
         if (pl > 0) for (int l = 0; l < NL; l++) if (pl == 5 || pl - 1 == l) { const int b = 100 + l * 100; const double f = 1 + P[73] * lv[pb]; for (int a = 0; a < 3; a++) { P[b + 10 + a] = (float)(P[b + 10 + a] * f); clampP(b + 10 + a, 0, 6); } }

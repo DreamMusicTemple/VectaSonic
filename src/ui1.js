@@ -62,6 +62,7 @@
   P(72, 'react.pulseBand', 'Pulse band', 0, 3, 0, { disc: 1, dec: 0, short: 'Pulse band' });
   P(73, 'react.pulseAmount', 'Pulse amount', 0, 2, 0.5, { dec: 2, short: 'Pulse' });
   P(74, 'input.zGain', 'Input Z depth', 0, 2, 1, { dec: 2, short: 'Z depth' });
+  P(99, 'react.glide', 'React glide', 0, 1, 0.15, { unit: ' s', dec: 2, short: 'Glide' });
   for (var rm0 = 0; rm0 < 6; rm0++) {
     P(75 + rm0 * 4, 'react.route' + (rm0 + 1) + '.band', 'React ' + (rm0 + 1) + ' band', 0, 4, 0, { disc: 1, dec: 0, short: 'Band' });
     P(76 + rm0 * 4, 'react.route' + (rm0 + 1) + '.layer', 'React ' + (rm0 + 1) + ' layer', 1, 4, 1, { disc: 1, dec: 0, short: 'Layer' });
@@ -311,8 +312,17 @@
     send({ t: 'trackBegin', n: n, sr: ab.sampleRate });
     for (var off = 0; off < n; off += step) { var k = Math.min(step, n - off), b = new Float32Array(2 * k); b.set(L.subarray(off, off + k)); b.set(R.subarray(off, off + k), k); send({ t: 'trackPart', off: off, buf: b }); }
   }
+  /* In the app and plug-ins the sound runs in the native engine and this page has no audio context of its own, so files
+     are decoded with an offline one made just for reading audio (at 48 kHz; the engine resamples to its own rate). */
+  var DEC = null;
+  function decoder() {
+    if (ctx) return ctx;
+    if (!DEC) { var OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext; if (OAC) try { DEC = new OAC(2, 48000, 48000); } catch (e) { DEC = null; } }
+    return DEC;
+  }
   function trackLoad(name, bytes, store) {
-    if (!ctx) { TRACK.msg = 'Start the sound first, then load the audio.'; hooks.track(); return; }
+    var dc = decoder();
+    if (!dc) { TRACK.msg = 'Audio files cannot be read here.'; hooks.track(); return; }
     TRACK.busy = true; TRACK.msg = 'Reading ' + name + '…'; hooks.track();
     var done = function (ab) {
       if (ab.duration > 480) throw new Error('That audio is longer than 8 minutes. Use a shorter file.');
@@ -322,7 +332,7 @@
       if (store) dbDo('readwrite', function (st) { return st.put({ name: name, bytes: bytes }, 'track'); }).catch(function () { TRACK.msg += ' (It could not be kept for next time.)'; hooks.track(); });
     };
     var fail = function (e) { TRACK.busy = false; TRACK.msg = (e && e.message && /8 minutes/.test(e.message)) ? e.message : 'That file could not be read as audio. Try WAV, AIFF, MP3 or M4A.'; hooks.track(); };
-    try { var pr = ctx.decodeAudioData(bytes.slice(0), function (ab) { try { done(ab); } catch (e) { fail(e); } }, fail); if (pr && pr.then) pr.then(function () {}, function () {}); } catch (e) { fail(e); }
+    try { var pr = dc.decodeAudioData(bytes.slice(0), function (ab) { try { done(ab); } catch (e) { fail(e); } }, fail); if (pr && pr.then) pr.then(function () {}, function () {}); } catch (e) { fail(e); }
   }
   function trackRestore() { if (TRACK.buf) { trackSend(); return; } dbDo('readonly', function (st) { return st.get('track'); }).then(function (v) { if (v && v.bytes) trackLoad(v.name || 'Audio', v.bytes, false); }, function () { /* no storage here */ }); }
   function trackRemove() { TRACK.name = ''; TRACK.buf = null; TRACK.env = null; TRACK.msg = ''; send({ t: 'trackClear' }); dbDo('readwrite', function (st) { return st.delete('track'); }).catch(function () {}); hooks.track(); }
@@ -421,7 +431,7 @@
     pinSig = ['', '', '', '']; songNow();
   }
   function startAudio() {
-    if (NATIVE) { started = true; audioMode = 'native'; pushAll(); return Promise.resolve(); }
+    if (NATIVE) { started = true; audioMode = 'native'; pushAll(); trackRestore(); return Promise.resolve(); }
     var AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return Promise.reject(new Error('Sound is not available here.'));
     if (ctx) { try { if (spNode) { spNode.onaudioprocess = null; spNode.disconnect(); } if (node) node.disconnect(); ctx.close(); } catch (e) { /* already closed */ } }
@@ -546,6 +556,67 @@
     if (S.view === 'quad') { var w = (W - 2 * p - g) / 2, hh = (H - 2 * p - g) / 2; return [[p, p, w, hh], [p + w + g, p, w, hh], [p, p + hh + g, w, hh], [p + w + g, p + hh + g, w, hh]]; }
     return [[p, p, W - 2 * p, H - 2 * p]];
   }
+  /* ---------- GPU scope (WebGL) ----------
+     Every line segment of a trace goes to the GPU in one batch: each segment is a quad whose pixels are lit by their
+     distance from the segment (a sharp core pass and a soft glow pass), added together like phosphor. Persistence is a
+     translucent black quad over the kept picture. The same segments, buckets, colours and brightness as the 2D canvas
+     (kept as the fallback), at far less cost on a large iPad screen. */
+  var GLS = null;
+  function glInit(cv) {
+    var g = null;
+    try { g = cv.getContext('webgl', { alpha: false, antialias: false, preserveDrawingBuffer: true, premultipliedAlpha: false, powerPreference: 'high-performance' }); } catch (e) { g = null; }
+    if (!g) return null;
+    var ext = g.getExtension('ANGLE_instanced_arrays'); if (!ext) return null;
+    function sh(type, src) { var o = g.createShader(type); g.shaderSource(o, src); g.compileShader(o); if (!g.getShaderParameter(o, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(o)); return o; }
+    function prog(vs, fs) { var o = g.createProgram(); g.attachShader(o, sh(g.VERTEX_SHADER, vs)); g.attachShader(o, sh(g.FRAGMENT_SHADER, fs)); g.linkProgram(o); if (!g.getProgramParameter(o, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(o)); return o; }
+    try {
+      var line = prog(
+        'attribute vec2 corner; attribute vec4 seg; attribute vec4 col; attribute vec2 wf; uniform vec2 res;' +
+        'varying vec2 vp; varying vec4 vseg; varying vec4 vcol; varying vec3 vw;' +
+        'void main(){ vec2 a = seg.xy, b = seg.zw, d = b - a; float len = length(d); vec2 dir = len > 0.0001 ? d / len : vec2(1.0, 0.0); vec2 nrm = vec2(-dir.y, dir.x);' +
+        ' float hw = wf.x + 1.0; float rnd = (len < 2.0 * wf.x || wf.y > 0.5) ? 1.0 : 0.0;' +
+        ' vec2 pos = mix(a, b, corner.x) + dir * (corner.x * 2.0 - 1.0) * hw * rnd + nrm * corner.y * hw;' +
+        ' vp = pos; vseg = seg; vcol = col; vw = vec3(wf.x, wf.y, rnd); gl_Position = vec4(pos.x / res.x * 2.0 - 1.0, 1.0 - pos.y / res.y * 2.0, 0.0, 1.0); }',
+        'precision highp float; varying vec2 vp; varying vec4 vseg; varying vec4 vcol; varying vec3 vw;' +
+        'void main(){ vec2 pa = vp - vseg.xy, ba = vseg.zw - vseg.xy; float h = dot(pa, ba) / max(dot(ba, ba), 0.000001); h = vw.z > 0.5 ? clamp(h, 0.0, 1.0) : h;' +
+        ' float d = length(pa - ba * h), a = vw.y > 0.5 ? pow(max(0.0, 1.0 - d / vw.x), 2.0) : clamp(vw.x + 0.5 - d, 0.0, 1.0);' +
+        ' gl_FragColor = vec4(vcol.rgb, vcol.a * a); }');
+      var fill = prog('attribute vec2 corner; void main(){ gl_Position = vec4(corner * 2.0 - 1.0, 0.0, 1.0); }', 'precision mediump float; uniform vec4 c; void main(){ gl_FragColor = c; }');
+    } catch (e) { return null; }
+    var quad = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, quad);
+    g.bufferData(g.ARRAY_BUFFER, new Float32Array([0, -1, 1, -1, 0, 1, 0, 1, 1, -1, 1, 1]), g.STATIC_DRAW);
+    var full = g.createBuffer(); g.bindBuffer(g.ARRAY_BUFFER, full); g.bufferData(g.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 0, 1, 1, 0, 1, 1]), g.STATIC_DRAW);
+    var inst = g.createBuffer();
+    return { g: g, ext: ext, line: line, fill: fill, quad: quad, full: full, inst: inst, data: new Float32Array(10 * 16384), n: 0,
+      L: { corner: g.getAttribLocation(line, 'corner'), seg: g.getAttribLocation(line, 'seg'), col: g.getAttribLocation(line, 'col'), wf: g.getAttribLocation(line, 'wf'), res: g.getUniformLocation(line, 'res') },
+      F: { corner: g.getAttribLocation(fill, 'corner'), c: g.getUniformLocation(fill, 'c') } };
+  }
+  function glFill(r, gg, b, a, sub) {
+    var G = GLS, g = G.g; g.useProgram(G.fill); g.bindBuffer(g.ARRAY_BUFFER, G.full);
+    g.enableVertexAttribArray(G.F.corner); g.vertexAttribPointer(G.F.corner, 2, g.FLOAT, false, 0, 0); G.ext.vertexAttribDivisorANGLE(G.F.corner, 0);
+    g.disable(g.SCISSOR_TEST); g.enable(g.BLEND);
+    if (sub) { g.blendEquation(g.FUNC_REVERSE_SUBTRACT); g.blendFunc(g.ONE, g.ONE); } else { g.blendEquation(g.FUNC_ADD); g.blendFunc(g.SRC_ALPHA, g.ONE_MINUS_SRC_ALPHA); }
+    g.uniform4f(G.F.c, r, gg, b, a); g.drawArrays(g.TRIANGLES, 0, 6); g.blendEquation(g.FUNC_ADD);
+  }
+  function glPush(x0, y0, x1, y1, r, gg, b, a, hw, soft) {
+    var G = GLS, d = G.data, k = G.n * 10;
+    if (k + 10 > d.length) { var nd = new Float32Array(d.length * 2); nd.set(d); G.data = d = nd; }
+    d[k] = x0; d[k + 1] = y0; d[k + 2] = x1; d[k + 3] = y1; d[k + 4] = r; d[k + 5] = gg; d[k + 6] = b; d[k + 7] = a; d[k + 8] = hw; d[k + 9] = soft; G.n++;
+  }
+  function glFlush(rect) {
+    var G = GLS, g = G.g, L = G.L; if (!G.n) return;
+    g.useProgram(G.line); g.uniform2f(L.res, Scope.W, Scope.H);
+    g.enable(g.SCISSOR_TEST); g.scissor(Math.floor(rect[0]), Math.floor(Scope.H - rect[1] - rect[3]), Math.ceil(rect[2]), Math.ceil(rect[3]));
+    g.enable(g.BLEND); g.blendEquation(g.FUNC_ADD); g.blendFunc(g.SRC_ALPHA, g.ONE);
+    g.bindBuffer(g.ARRAY_BUFFER, G.quad); g.enableVertexAttribArray(L.corner); g.vertexAttribPointer(L.corner, 2, g.FLOAT, false, 0, 0); G.ext.vertexAttribDivisorANGLE(L.corner, 0);
+    g.bindBuffer(g.ARRAY_BUFFER, G.inst); g.bufferData(g.ARRAY_BUFFER, G.data.subarray(0, G.n * 10), g.STREAM_DRAW);
+    [[L.seg, 4, 0], [L.col, 4, 16], [L.wf, 2, 32]].forEach(function (q) { g.enableVertexAttribArray(q[0]); g.vertexAttribPointer(q[0], q[1], g.FLOAT, false, 40, q[2]); G.ext.vertexAttribDivisorANGLE(q[0], 1); });
+    G.ext.drawArraysInstancedANGLE(g.TRIANGLES, 0, 6, G.n);
+    G.n = 0;
+  }
+  /* hue (degrees), lightness (%) to 0..1 RGB, as hsl(h, 100%, l) */
+  var hslOut = [0, 0, 0];
+  function hsl(h, l) { l /= 100; var a = Math.min(l, 1 - l); for (var i = 0; i < 3; i++) { var n = [0, 8, 4][i], k = (n + h / 30) % 12; hslOut[i] = l - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)); } return hslOut; }
   function drawTrace(buf, ch, r, hue, bright) {
     var c = Scope.c, an = gp(2), dpr = Scope.dpr, xs = ch < 4 ? ch * 3 * VB : 12 * VB, ys = xs + VB, bs = ch < 4 ? xs + 2 * VB : -1;
     var blankOn = ch < 4 && gp(LB(ch) + 15) >= 0.5;
@@ -570,9 +641,24 @@
       px = x; py = y; ok = true;
     }
     last.x = px; last.y = py; last.ok = ok;
+    var th = gp(5) * dpr * 0.75 * (1 + an * 0.4), glow = Math.min(1, gp(4) + an * 0.3), light = 55 + an * 10, core = Math.min(1, Scope.fade * 1.7 + 0.08);
+    if (GLS) {
+      for (var gpass = 0; gpass < 2; gpass++) {
+        if (gpass === 0 && glow < 0.03) continue;
+        var hwid = (gpass === 0 ? th * (2 + 3.5 * glow) : th) / 2;
+        for (b = 0; b < 7; b++) for (hb = 0; hb < HB; hb++) {
+          q = b * 8 + hb; var gn = cnt[q]; if (!gn) continue;
+          var gal = Math.min(1, (b === 6 ? (an - 0.6) * 0.15 : (b + 0.6) / 6) * bright * core * (gpass === 0 ? 0.16 * glow * 2.2 : 1));
+          var ghh = HB > 1 ? (((hue + gspread * ((hb + 0.5) / 8 - 0.5) + gdrift) % 360) + 360) % 360 : hue, rgb = hsl(ghh, light), cr = rgb[0], cg = rgb[1], cb = rgb[2];
+          s = seg[q];
+          for (k = 0; k < gn * 4; k += 4) glPush(s[k], s[k + 1], s[k + 2], s[k + 3], cr, cg, cb, gal, Math.max(0.5, hwid), gpass === 0 ? 1 : 0);
+        }
+      }
+      glFlush(r);
+      return;
+    }
     c.save(); c.beginPath(); c.rect(r[0], r[1], r[2], r[3]); c.clip();
     c.globalCompositeOperation = 'lighter'; c.lineCap = 'round';
-    var th = gp(5) * dpr * 0.75 * (1 + an * 0.4), glow = Math.min(1, gp(4) + an * 0.3), light = 55 + an * 10, core = Math.min(1, Scope.fade * 1.7 + 0.08);
     for (var pass = 0; pass < 2; pass++) {
       if (pass === 0 && glow < 0.03) continue;
       c.lineWidth = pass === 0 ? th * (2 + 3.5 * glow) : th;
@@ -608,7 +694,7 @@
   }
   function render(now) {
     tickTimeline(); tickAnim(); tickChain();
-    var c = Scope.c; if (!c) return;
+    var c = Scope.c; if (!c && !GLS) return;
     now = now || performance.now();
     var step = perfStep(), minGap = 1000 / PERF_STEPS[step].fps;
     var need = scopeMask();
@@ -621,14 +707,14 @@
       Scope.dirty = false;
       var cv = Scope.cv, rc = cv.getBoundingClientRect(), dpr = Math.min(PERF_STEPS[step].dpr, window.devicePixelRatio || 1);
       Scope.dpr = dpr; Scope.W = cv.width = Math.max(2, Math.round(rc.width * dpr)); Scope.H = cv.height = Math.max(2, Math.round(rc.height * dpr));
-      c.fillStyle = '#000'; c.fillRect(0, 0, Scope.W, Scope.H);
+      if (GLS) { GLS.g.viewport(0, 0, Scope.W, Scope.H); GLS.g.clearColor(0, 0, 0, 1); GLS.g.disable(GLS.g.SCISSOR_TEST); GLS.g.clear(GLS.g.COLOR_BUFFER_BIT); }
+      else { c.fillStyle = '#000'; c.fillRect(0, 0, Scope.W, Scope.H); }
       Scope.last.forEach(function (o) { o.ok = false; });
     }
     var an = gp(2), pers = Math.min(1, gp(3) * 0.8 + an * 0.3);
-    c.globalCompositeOperation = 'source-over';
     Scope.fade = 1 - Math.pow(1 - (0.6 - 0.53 * pers), frames60);
-    c.fillStyle = 'rgba(0,0,0,' + Scope.fade.toFixed(3) + ')';
-    c.fillRect(0, 0, Scope.W, Scope.H);
+    if (GLS) { glFill(0, 0, 0, Scope.fade, false); glFill(1.5 / 255, 1.5 / 255, 1.5 / 255, 1, true); }   /* the second takes away the last dim residue 8-bit fading leaves */
+    else { c.globalCompositeOperation = 'source-over'; c.fillStyle = 'rgba(0,0,0,' + Scope.fade.toFixed(3) + ')'; c.fillRect(0, 0, Scope.W, Scope.H); }
     var R = rects(), q = Scope.q, l;
     for (var j = 0; j < q.length; j++) {
       var buf = q[j];
