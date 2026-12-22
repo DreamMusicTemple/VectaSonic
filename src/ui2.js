@@ -516,8 +516,8 @@
         return h('div', null, h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Input' }), g, ly), slider(ib + 19, 'Input gain', 'insp'), h('div', { class: 'trio' }, toggle(ib + 76, 'Swap left and right', 'insp', 'grow')), st);
       })(),
       note('Left channel drives X (across), right channel drives Y (up). Auto: the chosen layer draws the incoming signal whenever one arrives and goes back to its own object when it stops. Load Vektur Sonic FX after Vektur Vortex in a host such as AUM, or open both apps side by side. The layer\'s Input gain and Swap settings apply.'),
-      Math.round(gp(21)) === 3 ? slider(74, 'Z depth', 'insp') : null,
-      Math.round(gp(21)) === 3 ? note('XY shape draws the input purely as a scope picture: left is X, right is Y, both always on, with no help for mono sound. Z depth lifts the picture into depth by the sum of left and right, so turning the layer (Rotate X and Y, or a Spin effect) shows it in 3D.') : null,
+      h('div', null, Math.round(gp(21)) === 3 ? slider(74, 'Z depth', 'insp') : null,
+      Math.round(gp(21)) === 3 ? note('XY shape draws the input purely as a scope picture: left is X, right is Y, both always on, with no help for mono sound. Z depth lifts the picture into depth by the sum of left and right, so turning the layer (Rotate X and Y, or a Spin effect) shows it in 3D.') : null),
       sec('Audio react'), reactBlock(),
       note('Audio react listens to the input (the sound coming into Vektur Sonic FX, or the microphone in the app) and splits it into Low, Mid and High bands. Pulse makes a layer swell with the loudness of one band. Each Route sends a band to one layer\'s size, rotation (X, Y, Z), position (X, Y, Z), level, or any setting of its eight effects; Amount sets how far and which way. Low band up to and High band from set where the bands split. With Input on Off the layers keep their own shapes and simply react.'),
       sec('Camera'), h('div', { class: 'trio' }, toggle(10, 'Camera on', 'insp', 'grow'), toggle(11, 'L1', 'insp'), toggle(12, 'L2', 'insp'), toggle(13, 'L3', 'insp'), toggle(14, 'L4', 'insp')),
@@ -526,7 +526,7 @@
       h('div', null, NATIVE ? null : sec('Sample rate'), NATIVE ? null : h('div', { class: 'row' }, rate, h('span', { class: 'grow mono dim', text: ctx ? 'running at ' + (ctx.sampleRate / 1000) + ' kHz' : '' }))),   /* in the app, iOS or the host sets the rate */
       sec('Engine'), h('div', { class: 'trio' }, btn('Restart engine', function (e) { e.currentTarget.textContent = 'Restarting…'; engineMsg = ''; startAudio().then(function () { engineMsg = 'Engine restarted at ' + new Date().toLocaleTimeString() + '.'; refreshAll(); }, function (er) { engineMsg = 'The engine could not restart: ' + ((er && er.message) || 'audio is unavailable') + '.'; buildInsp(); }); }, 'grow')),
       note(engineMsg || 'Restarting rebuilds the sound engine and reloads the current settings. Nothing you have made is lost.'),
-      sec('Presets and help'), h('div', { class: 'trio wrap' }, btn('Presets', openPresets, 'grow'), btn('User guide', function () { openInfo(false); }, 'grow')),
+      sec('Presets and help'), h('div', { class: 'trio wrap' }, btn('Presets', openPresets, 'grow'), btn('User guide', function () { openInfo(false); }, 'grow'), btn('Guided tour', startTour, 'grow')),
       sec('Colours'), h('div', { class: 'themes', role: 'group', 'aria-label': 'Colour scheme' }, THEMES.map(function (t) {
         var b = btn('', function () { S.ui.theme = t[0]; save(); applyTheme(); buildInsp(); }, '', (S.ui.theme || 'phosphor') === t[0]);
         var sw = h('span', { class: 'sw' }); sw.style.background = t[2]; b.append(sw, h('span', { text: t[1] })); b.id = 'theme-' + t[0]; return b;
@@ -1248,6 +1248,106 @@
       'That is 7 global destinations and 97 on each layer, 395 in all.']],
     ['Keys', ['Keys opens an on-screen keyboard. With a hardware keyboard connected, the keys A W S E D F T G Y H U J K play one octave. Layers with Keytrack follow the note.']]
   ];
+  /* ---------- guided tour: a walk round the screen for a first-time user ----------
+     The screen dims except for the part being explained, which stays live, so each step can be tried at once.
+     Shown once on first open (S.ui.toured), and again from the user guide or Global. */
+  function topBtn(label) { return function () { return [].slice.call(document.querySelectorAll('header button, #top button, .top button')).filter(function (b) { return b.textContent.trim() === label; })[0] || null; }; }
+  var TOUR = [
+    { t: 'Welcome to Vektur Sonic', b: 'Vektur Sonic draws with sound: everything on the scope is exactly what you hear. This short tour shows you round. Each highlighted part stays live, so try it as you go. Skip whenever you like; the tour is in the User guide to replay.' },
+    { el: function () { return $('#scope'); }, t: 'The scope', b: 'Four layers draw here. Each layer\'s left channel moves the beam across and its right channel moves it up and down. A circle sounds pure, a square buzzes, and a turning 3D object sounds like it moves.' },
+    { el: function () { return document.querySelector('[aria-label="Scope view"]'); }, t: 'Views', b: 'Quad shows the four layers side by side, Stack draws them together, Solo shows only the layer you are editing, and Master shows the mixed output.' },
+    { el: function () { return document.querySelector('[aria-label="Layer to edit"]'); }, t: 'Pick a layer', b: 'L1 to L4 choose which layer the Controls panel edits. Each layer has its own object, sound, effects and colour.' },
+    { el: topBtn('Presets'), alt: function () { return document.querySelector('.prs'); }, t: 'Presets', b: 'Ready-made pictures and sounds, grouped by style. Load one, change it, and save your own under My presets.' },
+    { el: function () { return document.querySelector('#insp .tabs'); }, pre: function () { S.ui.controls = true; S.tab = 'layer'; refreshAll(); },
+      t: 'The Controls panel', b: 'Five tabs. Global: tempo, scope look, input, Audio react and camera. Layer: object, frequency, position, rotation, size and envelope. Effects: eight effect slots. Colour. Mod: LFOs, keyframes and MIDI.' },
+    { el: function () { return document.querySelector('#insp .body label.row'); }, pre: function () { S.ui.controls = true; S.tab = 'layer'; refreshAll(); },
+      t: 'Long-press any control', b: 'Press and hold (or right-click) any slider, box or switch for its menu: add a timeline lane, open Keyframes and LFOs to animate it, MIDI learn a hardware knob, type an exact value, or reset it. Try it on this slider now. Double-tap a slider to send it to zero; double-tap again for its starting value.' },
+    { el: function () { return document.querySelector('#insp .tabs'); }, pre: function () { S.ui.controls = true; S.tab = 'fx'; refreshAll(); },
+      t: 'Effects', b: 'Eight slots per layer, applied top to bottom: spin, duplicate into formations, explode, cinematic moves, polar warps and many more. Speed keeps an effect moving on its own.' },
+    { el: topBtn('Code'), t: 'Live code', b: 'Code opens the script editor. Pick a script from the library (fractals, attractors, a trench flight, a 4D tesseract) or write your own: the picture follows as you type.' },
+    { el: function () { return $('#timeline'); }, pre: function () { S.ui.timeline = true; refreshAll(); },
+      t: 'Timeline and piano roll', b: 'Play runs the timeline. Every layer has a piano roll for notes (drag to draw, double-tap to delete) and lanes that move any setting over the bars. Set a loop round the part you are working on.' },
+    { el: topBtn('Keys'), t: 'Keys and MIDI', b: 'Keys shows an on-screen keyboard. A MIDI keyboard or controller works too: notes play the layers, and knobs can be learned with a long-press.' },
+    { el: function () { return $('#reactBox') || document.querySelector('#insp .tabs'); }, pre: function () { S.ui.controls = true; S.tab = 'global'; refreshAll(); var r = $('#reactBox'); if (r) r.scrollIntoView({ block: 'center' }); },
+      t: 'Input and Audio react', b: 'In Global, Input draws sound coming in (from the microphone, Vektur Vortex, or the host when you use Vektur Sonic FX). Audio react keeps your own shapes and makes them pulse, turn and move with the low, mid and high parts of that sound.' },
+    { t: 'In a host: the Audio Unit plug-ins', b: (window.VS_STANDALONE === false ? 'You are using Vektur Sonic as a plug-in now. ' : '') + 'Vektur Sonic also works inside hosts such as AUM, GarageBand and Logic Pro for iPad. Load Vektur Sonic as an instrument to play it with notes, or Vektur Sonic FX as an effect after another sound to draw it and react to it. In a host, tempo and Play follow the host, and your settings are saved with the host\'s project. Links in About open from the Vektur Sonic app, not from inside a host.' },
+    { t: 'You are ready', b: 'The User guide (Global > User guide) explains everything in chapters, with Try it steps and Show me buttons. You can replay this tour from there at any time.' }
+  ];
+  var tourAt = -1;
+  function endTour() { var o = $('#tour'); if (o) o.remove(); tourAt = -1; S.ui.toured = true; save(); }
+  function startTour() { $('#modal').hidden = true; tourAt = 0; showTour(); }
+  function showTour() {
+    var old = $('#tour'); if (old) old.remove();
+    var st = TOUR[tourAt]; if (!st) return endTour();
+    if (st.pre) st.pre();
+    var el = st.el ? st.el() || (st.alt && st.alt()) : null, r = el && el.getBoundingClientRect(), W = innerWidth, H = innerHeight;
+    if (r && (r.width < 2 || r.height < 2)) r = null;
+    var ov = h('div', { id: 'tour', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Guided tour' });
+    /* four dim panels round the highlighted part, so it stays live and can be tried */
+    if (r) {
+      var pad = 6, x0 = Math.max(0, r.left - pad), y0 = Math.max(0, r.top - pad), x1 = Math.min(W, r.right + pad), y1 = Math.min(H, r.bottom + pad);
+      [[0, 0, W, y0], [0, y1, W, H - y1], [0, y0, x0, y1 - y0], [x1, y0, W - x1, y1 - y0]].forEach(function (q) { var d = h('div', { class: 'tour-dim' }); d.style.cssText = 'left:' + q[0] + 'px;top:' + q[1] + 'px;width:' + q[2] + 'px;height:' + q[3] + 'px'; ov.appendChild(d); });
+      var ring = h('div', { class: 'tour-ring' }); ring.style.cssText = 'left:' + x0 + 'px;top:' + y0 + 'px;width:' + (x1 - x0) + 'px;height:' + (y1 - y0) + 'px'; ov.appendChild(ring);
+    } else { var d0 = h('div', { class: 'tour-dim' }); d0.style.cssText = 'left:0;top:0;width:100%;height:100%'; ov.appendChild(d0); }
+    var card = h('div', { class: 'tour-card' },
+      h('div', { class: 'tour-step mono', text: (tourAt + 1) + ' of ' + TOUR.length }),
+      h('b', { class: 'tour-title', text: st.t }), h('p', { class: 'read', text: st.b }),
+      h('div', { class: 'trio' }, btn('Skip tour', endTour, 'mini'), h('span', { class: 'grow' }),
+        tourAt > 0 ? btn('Back', function () { tourAt--; showTour(); }) : null,
+        btn(tourAt === TOUR.length - 1 ? 'Finish' : 'Next', function () { tourAt++; showTour(); }, 'on')));
+    ov.appendChild(card);
+    document.body.appendChild(ov);
+    /* the card sits beside the highlight: below it if there is room, else above, else in the middle */
+    var cr = card.getBoundingClientRect(), cx, cy;
+    if (r) { cx = Math.min(Math.max(8, r.left), W - cr.width - 8); cy = r.bottom + 14 + cr.height < H ? r.bottom + 14 : r.top - 14 - cr.height > 0 ? r.top - 14 - cr.height : (H - cr.height) / 2; }
+    else { cx = (W - cr.width) / 2; cy = (H - cr.height) / 2; }
+    card.style.left = cx + 'px'; card.style.top = cy + 'px';
+    var nb = card.querySelector('button.on'); if (nb) nb.focus();
+  }
+  window.addEventListener('resize', function () { if (tourAt >= 0) showTour(); });
+  /* The user guide, arranged like the Vektur Vortex manual: contents to jump from, chapters that open and close, in the
+     order a picture is made. Each chapter can carry Try it steps and Show me buttons that open the part of the app it
+     describes. The topics themselves are the GUIDE entries above, picked by title; any not listed land in More. */
+  function showMe(fn) { return function () { $('#modal').hidden = true; fn(); }; }
+  function goTab(t) { return function () { S.ui.controls = true; S.tab = t; save(); refreshAll(); }; }
+  var CHAPTERS = [
+    { id: 'start', title: 'Introduction', intro: [
+      ['About Vektur Sonic', 'Vektur Sonic draws pictures with sound. Each of its four layers is an oscillator whose left channel moves a beam across the screen (X) and whose right channel moves it up and down (Y), as on an oscilloscope. Whatever you see on the scope is exactly what you hear: a circle sounds like a pure tone, a square like a hollow buzz, and a moving 3D object like a living, shifting timbre.'],
+      ['The main screens', 'The scope fills the middle. Along the top: the view (Quad shows the four layers apart, Stack draws them together, Solo shows the layer you are editing, Master shows the mixed output), the layer you are editing (L1 to L4), Presets, and switches for Code, Controls, Timeline and Keys. The Controls panel on the right has five tabs: Global (tempo, scope look, input, Audio react, camera), Layer (object, frequency, position, rotation, size, envelope), Effects (eight effect slots per layer), Colour and Mod (LFOs, keyframes, MIDI). The Timeline runs along the bottom with automation lanes and a piano roll for every layer.'],
+      ['How a picture is made', 'Pick an object or script for a layer; it becomes a path the beam traces many times a second (Frequency). Position, rotation and size place it in 3D, and up to eight effects bend, copy, explode or animate it. The four layers are mixed into the output. Notes from the keys, the piano roll or MIDI play the layers like an instrument; the timeline moves settings over time; Audio react moves them with incoming sound.'],
+      ['The app and the plug-ins', 'Vektur Sonic is an app and two Audio Unit plug-ins for hosts such as AUM, GarageBand and Logic Pro for iPad: Vektur Sonic (an instrument you play with notes) and Vektur Sonic FX (an effect that draws and reacts to the sound passing through it).'],
+      ['Conventions in this guide', 'Names in this guide match the labels on screen. Drag a slider to change it; double-tap it to return to its starting value. Settings marked Global affect the whole picture; all others belong to the layer you are editing.']],
+      try: ['Press Start (in the app) and keep the volume low at first.', 'Tap Presets and choose one: watch the scope and listen at the same time.', 'Tap Solo, then L2: you now see and edit layer 2 only.', 'Open Controls > Layer and move Rotate Y: the object turns, and the sound changes with it.', 'Open Effects, choose Spin in slot 1, and the object keeps turning by itself.'],
+      show: [['Presets', function () { openPresets(); }], ['Controls', goTab('layer')]],
+      topics: ['Start', 'Layers and views', 'Layers on and off', 'Double-tap to zero', 'iPhone'] },
+    { id: 'objects', title: 'Objects and shapes', try: ['Open Controls > Layer and tap the object name to open the library.', 'Pick Wire head under Figures and creatures, then Tesseract under Solids.', 'Pick Text and type a word: it is drawn by the beam, in 3D.', 'Raise Points for finer detail, or lower it for a rougher, buzzier sound.'],
+      show: [['Object library', function () { openLib(); }]],
+      topics: ['Objects', 'Added shapes', 'Impossible figures', 'Dancing stick man', 'Text', 'Function plots', 'Blender'] },
+    { id: 'sound', title: 'Playing and the sound', try: ['Tap Keys to show the keyboard and play a few notes.', 'Open Controls > Layer and lengthen Release: notes now fade out slowly.', 'Load a drum preset and try Pitch drop for a kick that falls in pitch.'],
+      show: [['Keys', function () { S.ui.keys = true; save(); refreshAll(); }], ['Layer settings', goTab('layer')]],
+      topics: ['Keys', 'Envelope', 'Drums and pitch envelope', 'Sidechain', 'MIDI controllers'] },
+    { id: 'effects', title: 'Effects', intro: [['Eight slots per layer', 'Every layer has eight effect slots, applied from top to bottom. Each effect has up to four settings and a Speed that keeps it moving on its own, and a Loops setting to stop after a number of passes. Effects change the picture and the sound together.']],
+      try: ['Open Effects and choose Duplicate in slot 1: two copies appear side by side.', 'Raise Count to 9 for three rows of three, then set Z motion to Ripple from centre.', 'In slot 2 choose Explode: the copies break apart into flying pieces and come back.', 'Try Cinematic > Laser etch on a Text layer.'],
+      show: [['Effects', goTab('fx')]],
+      topics: ['Effects', 'Duplicate', 'Grid position', 'Explode', 'Cinematic', 'Polar warp', 'Fly-through', 'Spin zoom', 'Zoom effect', 'Loops and depth', 'Infinite zooms, waves and hidden objects', 'Layer masks'] },
+    { id: 'code', title: 'Scripts and live code', intro: [['Drawing with code', 'A script describes the beam\'s path in a few lines of code, and can change with time, the beat and its own sliders. Choose one from the script library, or write your own: the picture updates as you type.']],
+      try: ['Tap Code to open the editor beside the scope.', 'In the library choose Attractor, then Trench flight.', 'Move the script\'s sliders, which appear under the code.', 'Change a number in the code and watch the picture follow.'],
+      show: [['Code editor', function () { S.ui.code = true; save(); refreshAll(); }]],
+      topics: ['Live code', 'Script library', 'Fractals, attractors, flight and objects', 'Script pins', 'Script stack', 'Scripts from other scope tools'] },
+    { id: 'time', title: 'Timeline, piano roll and automation', try: ['Tap Timeline to open it along the bottom, then Play.', 'Open the piano roll for layer 1 and draw a few notes: drag to draw, double-tap a note to delete it.', 'Add a lane, pick a setting such as Rotate Y, and draw how it changes over the bars.', 'Set a loop round the bars you are working on.'],
+      show: [['Timeline', function () { S.ui.timeline = true; save(); refreshAll(); }], ['Piano roll', function () { S.ui.timeline = true; save(); refreshAll(); openRoll(S.sel); }]],
+      topics: ['Piano roll', 'Automation', 'Timeline length and zoom', 'Looping a section', 'Keyframes and LFOs', 'LFOs', 'Audio track', 'Program chain'] },
+    { id: 'input', title: 'Input and Audio react', intro: [['Pictures from incoming sound', 'Vektur Sonic can draw sound that comes into it (Vektur Sonic FX in a host, the microphone, or Vektur Vortex) or keep its own shapes and make them move with that sound. Input chooses the first; Audio react the second. Both are in Controls > Global.']],
+      try: ['In a host, load Vektur Sonic FX after a sound source.', 'For the sound itself as a picture: Global > Input on Auto, or XY shape (with depth) for scope art.', 'To keep your shapes: Input on Off, Audio react on, Pulse on Layer 1 with Low.', 'Add a Route: High to layer 1 Rotate Z, so hi-hats twist the shape.'],
+      show: [['Global settings', goTab('global')]],
+      topics: ['Audio input', 'Vektur Vortex input', 'Audio react'] },
+    { id: 'look', title: 'Colour, camera and scope look', try: ['Open Colour and give each layer its own colour.', 'In Global, raise Persistence for long glowing trails, and Glow for a softer beam.', 'Turn the Camera on and let it fly round the layers you pick.'],
+      show: [['Colour', goTab('colour')], ['Global settings', goTab('global')]],
+      topics: ['Colours', 'Scope look', 'Camera'] },
+    { id: 'presets', title: 'Presets', try: ['Open Presets and browse the groups.', 'Change something you like, then save it under My presets.', 'Export a preset to share it, and import one from a file.'],
+      show: [['Presets', function () { openPresets(); }]],
+      topics: ['Presets'] }
+  ];
   /* About, the user guide and the privacy policy share one sheet. `mode`: true = About, false = User guide, 'policy'.
      Contact details, links and privacy wording are the ones every Vektur app uses (see src/privacy.js). */
   var DMT = { email: 'dmtcymatics@humanoid.net', site: 'dreammusictemple.github.io', siteURL: 'https://dreammusictemple.github.io/',
@@ -1262,6 +1362,27 @@
     return a;
   }
   function row(label, text, url) { return h('p', { class: 'read' }, h('span', { class: 'dim', text: label + ' ' }), extLink(text, url)); }
+  function guideBody() {
+    var byTitle = {}, used = {};
+    GUIDE.forEach(function (g) { byTitle[g[0]] = g; });
+    var chapters = CHAPTERS.slice();
+    var rest = GUIDE.filter(function (g) { return !chapters.some(function (c) { return c.topics.indexOf(g[0]) >= 0; }); }).map(function (g) { return g[0]; });
+    if (rest.length) chapters.push({ id: 'more', title: 'More', topics: rest });
+    var paras = function (list) { return list.map(function (t) { return h('p', { class: 'read', text: typeof t === 'function' ? t() : t }); }); };
+    var dets = chapters.map(function (c, ci) {
+      var d = h('details', { class: 'man-sec', id: 'man-' + c.id }, h('summary', { text: c.title }),
+        (c.intro || []).map(function (x) { return [h('h4', { class: 'man-sub', text: x[0] }), h('p', { class: 'read', text: x[1] })]; }),
+        c.try ? [h('h4', { class: 'man-sub', text: 'Try it' }), h('ol', { class: 'man-try' }, c.try.map(function (t) { return h('li', { text: t }); }))] : null,
+        c.show ? h('div', { class: 'trio wrap man-show' }, c.show.map(function (x) { return btn('Show me: ' + x[0], showMe(x[1]), 'mini'); })) : null,
+        c.topics.map(function (tn) { var g = byTitle[tn]; if (!g) return null; used[tn] = 1; return [h('h4', { class: 'man-sub', text: tn === 'Start' ? 'Starting the sound' : tn }), paras(g[1])]; }));
+      if (ci === 0) d.open = true;
+      return d;
+    });
+    var toc = h('div', { class: 'man-toc' }, h('div', { class: 'man-toc-title', text: 'Contents - tap a section to jump to it' }),
+      chapters.map(function (c, ci) { return h('a', { href: '#man-' + c.id, text: c.title, onclick: function (e) { e.preventDefault(); dets[ci].open = true; dets[ci].scrollIntoView({ behavior: 'smooth', block: 'start' }); } }); }),
+      h('span', { class: 'man-all' }, btn('Take the guided tour', startTour, 'mini on'), btn('Expand all', function () { dets.forEach(function (d) { d.open = true; }); }, 'mini'), btn('Collapse all', function () { dets.forEach(function (d) { d.open = false; }); }, 'mini')));
+    return [h('div', { class: 'manual' }, toc, dets)];
+  }
   function openInfo(mode) {
     var m = $('#modal'), about = mode === true, policy = mode === 'policy';
     var title = policy ? 'PRIVACY POLICY' : about ? 'ABOUT' : 'USER GUIDE';
@@ -1284,7 +1405,7 @@
       h('p', { class: 'read dim', text: 'Factory bank: ' + BANK_NAME + ' (' + BANK.length + ' presets). ' + Object.keys(Shapes.lib).length + ' built-in objects.' }),
       h('p', { class: 'read dim', text: '\u00a9 2026 DMT CYMATICS / Dream Music Temple. All rights reserved.' })
     ];
-    else body = GUIDE.map(function (g) { return h('section', null, sec(g[0]), g[1].map(function (t) { return h('p', { class: 'read', text: typeof t === 'function' ? t() : t }); })); });
+    else body = guideBody();
     rc(m, h('div', { class: 'sheet' },
       h('div', { class: 'ph' }, h('b', { class: 'big', text: title }), h('span', { class: 'grow' }),
         btn(policy ? 'About' : about ? 'User guide' : 'About', function () { openInfo(policy ? true : !about); }), btn('Close', function () { m.hidden = true; })),
@@ -1320,7 +1441,7 @@
   requestAnimationFrame(frame);
   $('#startBtn').addEventListener('click', function () {
     var msg = $('#startMsg'); msg.textContent = 'Starting…';
-    startAudio().then(function () { $('#start').hidden = true; refreshAll(); }, function (e) { msg.textContent = (e && e.message) || 'Audio could not start.'; });
+    startAudio().then(function () { $('#start').hidden = true; refreshAll(); if (!S.ui.toured && (!NATIVE || window.VS_STANDALONE)) setTimeout(function () { if (tourAt < 0) { tourAt = 0; showTour(); } }, 600); }, function (e) { msg.textContent = (e && e.message) || 'Audio could not start.'; });
   });
   /* in the native app the engine is already running, so there is nothing to tap */
   if (NATIVE) { $('#startBtn').click(); sendPower(); }
