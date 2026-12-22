@@ -119,6 +119,8 @@ run('zoom effect with spin', 500); send({ t: 'p', a: 122, v: 0.2, i: 1 }); run('
 fresh(); send({ t: 'all', buf: base({ 21: 1, 22: 3, 216: 0, 316: 1 }) }); send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 }); send({ t: 'tab', l: 2, buf: table('Circle', 256), n: 256 });
 run('input auto, nothing arriving', 60); setSig(0.6, 220, 330); run('input auto, Lissajous arriving on layer 3', 200); setSig(0, 0, 0); run('input auto, signal stopped and held', 300);
 send({ t: 'p', a: 21, v: 2, i: 1 }); send({ t: 'p', a: 22, v: 1, i: 1 }); setSig(0.4, 110, 165); run('input always on layer 1', 120); send({ t: 'p', a: 21, v: 0, i: 1 }); run('input off', 60); setSig(0, 0, 0);
+// mono input (left = right): drawn as a figure, Y a quarter cycle later
+send({ t: 'p', a: 21, v: 1, i: 1 }); send({ t: 'p', a: 22, v: 1, i: 1 }); setSig(0.5, 110, 110); run('mono input becomes a figure', 600); setSig(0.5, 110, 165); run('stereo again', 300); setSig(0, 0, 0); send({ t: 'p', a: 21, v: 0, i: 1 });
 // 4i. Duplicate layouts and Z motion, the new Grid position moves, Explode, Cinematic and Polar warp
 {
   const fx = (slot, type, p1, p2, p3, p4, extra) => { const b = 100, o = b + 20 + slot * 5, q = { [o]: type, [o + 1]: 1, [o + 2]: p1, [o + 3]: p2, [o + 4]: p3, [b + 89 + slot]: p4 }; return Object.assign(q, extra || {}); };

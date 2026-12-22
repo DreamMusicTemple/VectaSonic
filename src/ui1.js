@@ -438,7 +438,12 @@
   function onEngine(m) {
     if (m.t === 'viz') {
       if (m.buf && Scope.q.length < 8) { Scope.q.push(m.buf); Scope.qt.push(performance.now()); }
-      if (typeof m.beat === 'number') TL.ebeat = m.beat;
+      if (typeof m.beat === 'number') {
+        /* note when the engine's position arrived and how fast it is moving, so the playhead can glide between reports */
+        var nowT = performance.now();
+        if (TL.ebAt && m.beat > TL.ebeat && nowT > TL.ebAt) { var r = (m.beat - TL.ebeat) / (nowT - TL.ebAt); if (r < 0.05) TL.ebRate = TL.ebRate ? TL.ebRate * 0.8 + r * 0.2 : r; }
+        TL.ebeat = m.beat; TL.ebAt = nowT;
+      }
       if (typeof m.ext === 'boolean') link.ext = m.ext;
       /* inside a host the transport belongs to the host, so follow what the engine reports */
       if (NATIVE && typeof m.playing === 'boolean' && m.playing !== TL.playing && performance.now() - TL.asked > 400) { TL.playing = m.playing; if (hooks.reload) hooks.reload(); }
@@ -631,13 +636,17 @@
     syncBars();
     if (!TL.playing) return;
     /* the engine plays the timeline; here we only follow its position and show what the lanes are doing */
-    TL.beat = TL.ebeat;
+    /* between the engine's reports (which come less often when the page is busy, for example inside a host), move on at
+       the measured speed, never more than half a beat ahead and never backwards except at a jump (loop or seek) */
+    var est = TL.ebeat;
+    if (TL.ebAt && TL.ebRate) est += Math.min(0.5, (performance.now() - TL.ebAt) * TL.ebRate);
+    TL.beat = est < TL.beat && TL.beat - est < 0.5 ? TL.beat : est;
     for (var i = 0; i < S.lanes.length; i++) { var a = S.lanes[i].a, p = PARAMS[a], v = laneValue(S.lanes[i], TL.beat); if (v === null) continue; if (p.bool) v = v >= 0.5 ? 1 : 0; else if (p.disc) v = Math.round(v); hostParam(a, v); }
     hooks.beat();
   }
   var seqLast = [null, null, null, null], pinLast = [null, null, null, null];
   function resetPins() { sendSong(); }
-  function setPlaying(on) { if (S.chain && S.chain.withPlay && S.chain.steps.length) { if (on) chainStart(0); else chainStop(); } if (on) pinPreviewEnd(); songNow(); TL.playing = on; TL.asked = performance.now(); TL.beat = TL.ebeat = S.loop.on ? S.loop.a * 4 : 0; send({ t: 'play', on: on, pos: 0 }); hooks.beat(); }
+  function setPlaying(on) { if (S.chain && S.chain.withPlay && S.chain.steps.length) { if (on) chainStart(0); else chainStop(); } if (on) pinPreviewEnd(); songNow(); TL.playing = on; TL.asked = performance.now(); TL.beat = TL.ebeat = S.loop.on ? S.loop.a * 4 : 0; TL.ebAt = 0; send({ t: 'play', on: on, pos: 0 }); hooks.beat(); }
 
   /* ---------- program chain: a list of presets and scripts, each held for 1 to 32 bars before the next one loads ----------
      It counts bars on the timeline while it plays, otherwise at the tempo. MIDI program change n jumps to step n + 1

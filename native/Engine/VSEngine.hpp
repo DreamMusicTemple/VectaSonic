@@ -66,6 +66,7 @@ public:
     double time = 0, beat = 0, note = 60; int held = 0; double mx = 0, my = 0;
     float lv[NL] = { 0, 0, 0, 0 };
     double extHold = 0; bool extOn = false;
+    float mbuf[4096] = { 0 }; int mbw = 0; double mdif = 0, msum = 0, mono = 0;   // mono input turned into a figure
     bool loopReset = false;
     int tm[NL] = { -1, -1, -1, -1 }; double mkX[256] = { 0 };   // which layer masks each layer
     // the audio track: the samples belong to the caller (VSAudioUnit keeps them), the engine only reads them
@@ -258,9 +259,18 @@ public:
         const bool trMix = trOn && trMode != 1, trDraw = trOn && trMode >= 1; const double trStep = trSr / sr;
         if (trOn) { const double rp0 = (tbeat - P[26]) * 60 / P[1] * trSr; if (std::fabs(rp0 - trExp) > 64) trFade = 0; trRp = rp0; }
         const int xm = (int)jsRound(P[21]), xl = std::min(3, std::max(0, (int)jsRound(P[22]) - 1)); const double hold = sr * 0.6;
+        // mono input (left = right): Y becomes the same sound a quarter cycle of the drawing layer's frequency later
+        const double mf = P[100 + xl * 100 + 1]; const int mD = std::max(4, std::min(2000, (int)jsRound(sr / (4 * (mf > 1 ? mf : 1)))));
         for (int i = 0; i < n; i++) {
             const double t = time + i / sr;
-            const double ea = iL ? iL[i] : 0, eb = iR ? iR[i] : ea;
+            const double ea = iL ? iL[i] : 0; double eb = iR ? iR[i] : ea;
+            if (xm > 0) {
+                mbuf[mbw & 4095] = (float)ea; mbw = (mbw + 1) & 0x3fffffff;
+                const double dif = ea > eb ? ea - eb : eb - ea, sum = (ea < 0 ? -ea : ea) + (eb < 0 ? -eb : eb);
+                mdif += (dif - mdif) * 0.001; msum += (sum - msum) * 0.001;
+                mono += ((msum > 1e-4 && mdif < msum * 0.03 ? 1 : 0) - mono) * 0.0005;
+                if (mono > 0.001) eb += (mbuf[(mbw - 1 - mD) & 4095] - eb) * mono;
+            }
             if ((ea > 0.008 || ea < -0.008 || eb > 0.008 || eb < -0.008) && xm > 0) extHold = hold; else if (extHold > 0) extHold--;
             const bool xon = xm == 2 || (xm == 1 && extHold > 0);
             extOn = xon;

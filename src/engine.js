@@ -484,6 +484,8 @@ function VSEngineFactory() {
       this.lv = new Float32Array(NL); this.chain = [];
       /* external input (Vektur Vortex): a ring of samples sent from the page, and the auto-detect state */
       this.exL = new Float32Array(16384); this.exR = new Float32Array(16384); this.exW = 0; this.exRd = 0; this.extHold = 0; this.extOn = false;
+      /* mono input: a short history, how alike left and right are, and how far it has turned into a figure */
+      this.mbuf = new Float32Array(4096); this.mbw = 0; this.mdif = 0; this.msum = 0; this.mono = 0;
       this.budget = 600000;   /* script work allowed per second, in loop steps plus function calls */
       /* the timeline lives in the engine: automation lanes, notes and script pins play here, in time with the audio */
       this.song = { bars: 16, loopOn: false, loopA: 0, loopB: 4, lanes: [], notes: [[], [], [], []] };
@@ -1149,11 +1151,21 @@ function VSEngineFactory() {
       if (trOn) { const rp0 = (this.tbeat - P[26]) * 60 / P[1] * this.trSr; if (Math.abs(rp0 - this.trExp) > 64) this.trFade = 0; this.trRp = rp0; }
       /* Global > Input: 0 off, 1 auto (the chosen layer draws the input while a signal arrives), 2 always */
       const xm = Math.round(P[21]), xl = Math.min(3, Math.max(0, Math.round(P[22]) - 1)), hold = sr * 0.6;
+      /* a mono input (left = right) would only draw a diagonal line; Y becomes the same sound a quarter cycle of the
+         drawing layer's frequency later, so a sine draws a circle and real sounds draw loops */
+      const mf = P[100 + xl * 100 + 1], mD = Math.max(4, Math.min(2000, Math.round(sr / (4 * (mf > 1 ? mf : 1)))));
       for (let i = 0; i < n; i++) {
         const t = this.time + i / sr, vi = this.vi;
         let ea = 0, eb = 0;
         if (this.exW !== this.exRd) { const k = this.exRd & 16383; ea = this.exL[k]; eb = this.exR[k]; this.exRd++; }
         else if (iL) { ea = iL[i]; eb = iR ? iR[i] : ea; }
+        if (xm > 0) {
+          const mb = this.mbuf; mb[this.mbw & 4095] = ea; this.mbw = (this.mbw + 1) & 0x3fffffff;
+          const dif = ea > eb ? ea - eb : eb - ea, sum = (ea < 0 ? -ea : ea) + (eb < 0 ? -eb : eb);
+          this.mdif += (dif - this.mdif) * 0.001; this.msum += (sum - this.msum) * 0.001;
+          this.mono += ((this.msum > 1e-4 && this.mdif < this.msum * 0.03 ? 1 : 0) - this.mono) * 0.0005;
+          if (this.mono > 0.001) eb += (mb[(this.mbw - 1 - mD) & 4095] - eb) * this.mono;
+        }
         if ((ea > 0.008 || ea < -0.008 || eb > 0.008 || eb < -0.008) && xm > 0) this.extHold = hold; else if (this.extHold > 0) this.extHold--;
         const xon = xm === 2 || (xm === 1 && this.extHold > 0);
         this.extOn = xon;
