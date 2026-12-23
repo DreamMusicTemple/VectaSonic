@@ -5898,6 +5898,58 @@ vec3 point(float t) {
   return p;
 }
 ` },
+    { name: 'Radar engine', desc: 'A radar sweep: spokes run from an inner to an outer ring, bend, rise into depth and wrap onto a cylinder, while the sweep turns by itself.', code: `// Radar engine: each cycle the beam draws a fan of spokes from the inner ring out to the outer ring, sweeping round.
+// Spokes sets how many per sweep and Laps how many times round. Direction turns the sweep the other way below 0.
+// Flat at 1 lays the spokes on a disc; toward 0 they stand up round a cylinder. Bend curves every spoke.
+// Inner and Outer set where each spoke starts and ends; Inner Z and Outer Z lift each end into depth (swap them to
+// turn the tunnel inside out). Protrude pushes the far ends outward. Return chooses how the beam gets back to the
+// centre: 0 jumps (pen lifted), 1 runs back along the spoke, 2 spirals back in, 3 draws rings only (no spokes).
+slider spokes(1, 64, 12);
+slider laps(1, 8, 1);
+slider direction(-1, 1, 1);
+slider phase(0, 1, 0);           // turns
+slider phaseSpin(-4, 4, 0.25);   // turns per second
+slider subPhase(0, 1, 0);
+slider flat(0, 1, 1);            // 0 cylinder, 1 flat disc
+slider sharp(0, 1, 0);
+slider sharpCurve(-1, 1, 0);     // -1 the inside squares first, +1 the outside
+slider bend(-1, 1, 0);
+slider inner(0, 1, 0.1);
+slider outer(0, 1.2, 0.9);
+slider innerZ(-1, 1, 0);
+slider outerZ(-1, 1, 0);
+slider protrude(0, 1, 0);
+slider ret(0, 3, 0);
+float ph = 0; float N = 12; float R = 0;
+void frame() { ph = fract(ph + phaseSpin * dt); N = max(1, floor(spokes + 0.5)); R = floor(ret + 0.5); }
+vec2 sq(float a, float k) {
+  float e = 1 / (1 + k * 6);
+  float c = cos(a); float s = sin(a);
+  return vec2(sign(c) * pow(abs(c), e), sign(s) * pow(abs(s), e));
+}
+vec3 point(float t) {
+  float u = fract(t / TAU + subPhase);
+  float L = max(1, floor(laps + 0.5));
+  float sd = direction < 0 ? -1 : 1;
+  float q = u * N * L;
+  float i = floor(q); float f = q - i;           // which spoke, and how far along this spoke's turn of the beam
+  float a0 = TAU * (sd * i / N + phase + ph);
+  float go = f; float back = 0;
+  if (R > 0.5 && R < 2.5) { go = f < 0.5 ? f * 2 : 2 - f * 2; back = f < 0.5 ? 0 : 1; }
+  if (R < 0.5 && f > 0.92) { pen = 0; }
+  float a = a0 + bend * go * 1.2 + (R > 1.5 && R < 2.5 && back > 0.5 ? sd * TAU * (1 - go) / N : 0);
+  float r = mix(inner, outer, go);
+  if (R > 2.5) { r = mix(inner, outer, fract(i / max(1, N - 1))); a = a0 + TAU * sd * f / N; }
+  float k = sharp * clamp(0.5 + 0.5 * sharpCurve * (2 * go - 1) + 0.5 * (1 - abs(sharpCurve)), 0, 1);
+  vec2 d = sq(a, k);
+  float pr = 1 + protrude * go * go;
+  float z = mix(innerZ, outerZ, go);
+  /* flat: a disc with depth; cylinder: every spoke stands up the wall of a tube of the outer radius */
+  vec3 disc = vec3(d.x * r * pr, d.y * r * pr, z);
+  vec3 tube = vec3(d.x * outer * pr, (go * 2 - 1) * (outer - inner + 0.2), z + d.y * outer * 0.6);
+  return tube + (disc - tube) * flat;
+}
+` },
     { name: 'Fractal generator', desc: 'Recursive geometry: every line is replaced by a smaller copy of the same bent line, level after level, and the bend slowly changes so the fractal morphs.', code: `// Fractal generator: each segment is replaced by four smaller ones, bent by the angle, for as many levels as Depth.
 // At 60 degrees it is the Koch snowflake; other angles give spikes, squares and lace. Sides closes it into a ring.
 slider depth(1, 6, 4);
@@ -7656,6 +7708,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     var SG = 'Signal glyphs', LF = function (o) { return Object.assign({ on: true, shape: 0, bi: true, sync: true, hz: 1, div: 5, dests: [] }, o); };
     var GLOBE = { shape: 'Wire globe', p: { 0: 0.95, 1: 82.5, 3: 512, 14: 0.3, 16: 1 }, fx: [[3, 0.53, 0.5, 0], [3, 0.52, 0, 0]] };
     var MORE = [
+      ['Radar sweep', { group: 'Spirals', view: 'solo', g: { 1: 110, 3: 0.55 }, L: [{ shape: 'Script', lib: 'Radar engine', p: { 1: 55, 3: 2048, 13: 120, 108: 30 } }] }],
       ['Spiral engine', { group: 'Spirals', view: 'solo', g: { 1: 110, 3: 0.5 }, L: [{ shape: 'Script', lib: 'Spiral engine', p: { 1: 82.5, 3: 2048, 13: 150, 60: 7.5 / 31.5, 63: 0.5 + 0.1 / 8, 66: 0.25, 67: 0.75, 69: 0.3, 70: 0.5 + 0.08 / 4, 71: 0.5, 72: 0.5 + 0.12 / 4, 74: 0.5 + 0.05 / 4, 75: 0.6 } }] }],
       ['Trench run', { group: 'Flight and objects', view: 'stack', g: { 1: 132, 3: 0.35 }, L: [{ shape: 'Script', lib: 'Trench flight', p: { 1: 55, 3: 2048, 13: 130, 60: 1 / 3 } }, { shape: 'Script', lib: 'Trench flight', p: { 0: 0.7, 1: 82.5, 3: 1024, 13: 200, 60: 2 / 3 } }, { shape: 'Script', lib: 'Trench flight', p: { 0: 0.6, 1: 110, 3: 256, 13: 345, 60: 1 } }] }],
       ['Tesseract turning', { group: 'Flight and objects', view: 'solo', g: { 1: 100, 3: 0.5 }, L: [{ shape: 'Script', lib: 'Tesseract', p: { 1: 55, 3: 2048, 13: 185, 107: 20, 108: 30 }, fx: [[3, 0.56, 0.4, 0]] }] }],
