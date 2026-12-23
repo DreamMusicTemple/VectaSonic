@@ -101,9 +101,10 @@ struct Kernel : vs::Host {
         if (len < 2) return;
         const uint8_t st = d[0] & 0xF0;
         if (st == 0x90 && len > 2 && d[2] > 0) engine->noteOn(d[1]);
-        else if (st == 0x80 || (st == 0x90 && len > 2 && d[2] == 0)) engine->noteOff();
+        else if (st == 0x80 || (st == 0x90 && len > 2 && d[2] == 0)) engine->noteOff(d[1]);
         else if (st == 0xB0 && len > 2) {
             if (d[1] == 123 || d[1] == 120) engine->allNotesOff();
+            if (d[1] == 1) hostParam(500, d[2] / 127.0f);   // mod wheel: global 500, from 0 to 1
             const uint32_t w = ccW.load(std::memory_order_relaxed);
             ccQueue[w & 63].store(0x80000000u | ((uint32_t)d[1] << 8) | d[2], std::memory_order_release);
             ccW.store(w + 1, std::memory_order_release);
@@ -591,7 +592,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
         } else if ([t isEqualToString:@"lseq"] && layerOK) {
             e->layerSeq(l, truthy(m[@"on"]));
         } else if ([t isEqualToString:@"note"]) {
-            if (truthy(m[@"on"])) e->noteOn(numberFrom(m[@"n"], 60)); else e->noteOff();
+            if (truthy(m[@"on"])) e->noteOn(numberFrom(m[@"n"], 60)); else e->noteOff(numberFrom(m[@"n"], 60));
         } else if ([t isEqualToString:@"allNotesOff"]) {
             e->allNotesOff();
         } else if ([t isEqualToString:@"env"]) {

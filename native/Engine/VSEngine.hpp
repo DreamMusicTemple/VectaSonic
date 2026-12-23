@@ -64,6 +64,9 @@ public:
     Layer L[NL];
     float vizBuf[VB * 14]; int vi = 0;
     double time = 0, beat = 0, note = 60; int held = 0; double mx = 0, my = 0;
+    // arpeggiator: keys in the order pressed, keys physically down (for Latch), start step, last step played; fixed storage
+    double keys[32] = { 0 }, phys[32] = { 0 }; int nkeys = 0, nphys = 0; long long arpK0 = 0; long long arpStep = -1000000000; int arpGate = 0; bool arpFresh = true;
+    double arpE[128] = { 0 }, arpS[256] = { 0 };
     float lv[NL] = { 0, 0, 0, 0 };
     double extHold = 0; bool extOn = false;
     float mbuf[4096] = { 0 }; int mbw = 0; double mdif = 0, msum = 0, mono = 0;   // mono input turned into a figure
@@ -210,16 +213,71 @@ public:
     void hostTransport(bool on, double at) { hostSync = true; playing = on; pos = at; }
     void layerNote(int l, bool on, double n) { Layer& y = L[l]; y.seq = true; if (on) { y.note = n; y.held = 1; y.st = 0; y.pe = P[198 + l * 100]; } else y.held = 0; }
     void layerSeq(int l, bool on) { Layer& y = L[l]; y.seq = on; if (!on) y.held = 0; }
-    void noteOn(double n) { note = n; held++; for (int i = 0; i < NL; i++) if (!L[i].seq) { L[i].st = 0; L[i].pe = P[198 + i * 100]; } }
-    void noteOff() { held = std::max(0, held - 1); }
-    void allNotesOff() { held = 0; }
+    static int findIn(const double* a, int n, double v) { for (int i = 0; i < n; i++) if (a[i] == v) return i; return -1; }
+    static void removeAt(double* a, int& n, int i) { for (int j = i; j < n - 1; j++) a[j] = a[j + 1]; n--; }
+    void noteOn(double nn) {
+        const bool arp = P[501] >= 0.5;
+        if (arp && P[508] >= 0.5 && !nphys) nkeys = 0;                 // Latch: a new chord replaces the held one
+        if (findIn(phys, nphys, nn) < 0 && nphys < 32) phys[nphys++] = nn;
+        if (findIn(keys, nkeys, nn) < 0 && nkeys < 32) { if (!nkeys) { arpFresh = true; arpStep = -1000000000; } keys[nkeys++] = nn; }
+        held++;
+        if (arp) return;
+        note = nn;
+        for (int i = 0; i < NL; i++) if (!L[i].seq) { L[i].st = 0; L[i].pe = P[198 + i * 100]; }
+    }
+    void noteOff(double nn) {
+        int i = findIn(phys, nphys, nn); if (i >= 0) removeAt(phys, nphys, i);
+        if (!(P[501] >= 0.5 && P[508] >= 0.5)) { i = findIn(keys, nkeys, nn); if (i >= 0) removeAt(keys, nkeys, i); }
+        held = std::max(0, held - 1);
+    }
+    void allNotesOff() { held = 0; nkeys = 0; nphys = 0; }
+    static void sortUp(double* a, int n) { for (int i = 1; i < n; i++) { const double v = a[i]; int j = i - 1; while (j >= 0 && a[j] > v) { a[j + 1] = a[j]; j--; } a[j + 1] = v; } }
+    // Arpeggiator (globals 501 to 512): the held keys as a tempo-synced pattern; see the web engine for the modes
+    void arpTick() {
+        if (!(P[501] >= 0.5) || !nkeys) { arpGate = 0; return; }
+        static const double RB[12] = { 0.125, 1.0 / 6, 0.25, 1.0 / 3, 0.375, 0.5, 2.0 / 3, 0.75, 1, 1.5, 2, 4 };
+        const double SL = RB[std::min(11, std::max(0, (int)jsRound(P[503])))], sw = P[507], b = beat;
+        const double pr = std::floor(b / (2 * SL)), x = b - pr * 2 * SL, l1 = SL * (1 + sw);
+        long long k; double st, len; if (x < l1) { k = (long long)pr * 2; st = pr * 2 * SL; len = l1; } else { k = (long long)pr * 2 + 1; st = pr * 2 * SL + l1; len = SL * (1 - sw); }
+        if (arpFresh) { arpK0 = k; arpFresh = false; }
+        const int R = std::max(1, std::min(4, (int)jsRound(P[509]))); const double sl = len / R; const int sub = std::min(R - 1, (int)std::floor((b - st) / sl));
+        const bool inG = (b - st) - sub * sl < std::max(0.05, (double)P[506]) * sl;
+        long long idx = k - arpK0; const int stp = (int)jsRound(P[511]); if (stp > 0) idx = ((idx % stp) + stp) % stp;
+        const int mode = (int)jsRound(P[502]), O = std::max(1, std::min(4, (int)jsRound(P[504]))), om = (int)jsRound(P[505]);
+        double base[32]; for (int i = 0; i < nkeys; i++) base[i] = keys[i]; if (mode != 6) sortUp(base, nkeys);
+        double oc[4]; int no = 1; oc[0] = 0; for (int j = 1; j < O; j++) oc[no++] = om == 1 ? -j : om == 2 ? ((j % 2) ? (j + 1) / 2 : -j / 2) : j;
+        int n0 = 0; for (int a = 0; a < no; a++) for (int c = 0; c < nkeys; c++) arpE[n0++] = base[c] + 12 * oc[a];
+        if (mode != 6) sortUp(arpE, n0);
+        double* S = arpS; int L2 = 0;
+        if (mode == 1) { for (int i = 0; i < n0; i++) S[L2++] = arpE[n0 - 1 - i]; }
+        else if (mode == 2 || mode == 3 || mode == 4) {
+            const bool upFirst = mode != 3;
+            for (int i = 0; i < n0; i++) S[L2++] = upFirst ? arpE[i] : arpE[n0 - 1 - i];
+            const int from = mode == 4 ? 0 : 1, to = mode == 4 ? n0 : n0 - 1;
+            for (int i = from; i < to; i++) S[L2++] = upFirst ? arpE[n0 - 1 - i] : arpE[i];
+        }
+        else if (mode == 7 || mode == 8) { double o2[128]; int m2 = 0, lo = 0, hi = n0 - 1; while (lo <= hi) { o2[m2++] = arpE[lo]; if (hi != lo) o2[m2++] = arpE[hi]; lo++; hi--; } for (int i = 0; i < m2; i++) S[L2++] = mode == 7 ? o2[i] : o2[m2 - 1 - i]; }
+        else if (mode == 9 || mode == 10) { const double pin = mode == 9 ? arpE[0] : arpE[n0 - 1]; const int r0 = mode == 9 ? 1 : 0, r1 = mode == 9 ? n0 : n0 - 1; if (r1 <= r0) S[L2++] = pin; for (int c = r0; c < r1; c++) { S[L2++] = pin; S[L2++] = arpE[c]; } }
+        else { for (int i = 0; i < n0; i++) S[L2++] = arpE[i]; }
+        const double nn = mode == 5 ? S[(int)((long long)std::floor(ihash((double)idx * 31 + (double)arpK0 * 7 + 1) * L2) % L2)] : S[(int)(((idx % L2) + L2) % L2)];
+        const bool rest = P[510] > 0 && ihash((double)idx * 17 + (double)arpK0 * 3 + 5) < P[510];
+        const long long id = k * 4 + sub;
+        if (id != arpStep) {
+            arpStep = id;
+            if (!rest) { note = nn; if (P[512] >= 0.5 || sub == 0) for (int i = 0; i < NL; i++) if (!L[i].seq) { L[i].st = 0; L[i].pe = P[198 + i * 100]; } }
+        }
+        arpGate = !rest && inG ? 1 : 0;
+    }
     void setMouse(double x, double y) { mx = x; my = y; }
 
     // ---- render ----
     // Audio react (globals 66 to 98): band loudness pulses a layer's size and drives six routings; only this block's P changes
     void react(int n, const float* iL, const float* iR) {
         double* e = renv; double* lv = rlev;
-        if (P[66] < 0.5) { lv[0] = lv[1] = lv[2] = lv[3] = 0; rsm[0] = rsm[1] = rsm[2] = rsm[3] = 0; return; }
+        bool any = false; for (int s = 0; s < 6; s++) { const int r = (int)jsRound(P[75 + s * 4]); if (r == 5 || r == 6) any = true; }
+        const bool reactOn = P[66] >= 0.5;
+        if (!reactOn) { lv[0] = lv[1] = lv[2] = lv[3] = 0; rsm[0] = rsm[1] = rsm[2] = rsm[3] = 0; if (!any) return; }
+        else {
         const double cl = 1 - std::exp(-TAU * P[69] / sr), ch = 1 - std::exp(-TAU * P[70] / sr), at = 1 - std::exp(-1 / (sr * 0.01)), rl = 1 - std::exp(-1 / (sr * std::max(0.01, (double)P[68])));
         for (int i = 0; i < n; i++) {
             const double x = iL ? ((double)iL[i] + (double)(iR ? iR[i] : iL[i])) * 0.5 : 0;
@@ -232,12 +290,14 @@ public:
         // Glide (global 99): every band eases toward its new value, so motion flows
         const double gk = 1 - std::exp(-n / (sr * std::max(0.005, (double)P[99])));
         for (int j = 0; j < 4; j++) { const double v = e[j] * g * KN[j]; rsm[j] += ((v > 1.5 ? 1.5 : v) - rsm[j]) * gk; lv[j] = rsm[j]; }
+        }
         auto clampP = [&](int a, double lo, double hi) { P[a] = P[a] < lo ? (float)lo : P[a] > hi ? (float)hi : P[a]; };
         const int pl = (int)jsRound(P[71]), pb = std::min(3, std::max(0, (int)jsRound(P[72])));
-        if (pl > 0) for (int l = 0; l < NL; l++) if (pl == 5 || pl - 1 == l) { const int b = 100 + l * 100; const double f = 1 + P[73] * lv[pb]; for (int a = 0; a < 3; a++) { P[b + 10 + a] = (float)(P[b + 10 + a] * f); clampP(b + 10 + a, 0, 6); } }
+        if (reactOn && pl > 0) for (int l = 0; l < NL; l++) if (pl == 5 || pl - 1 == l) { const int b = 100 + l * 100; const double f = 1 + P[73] * lv[pb]; for (int a = 0; a < 3; a++) { P[b + 10 + a] = (float)(P[b + 10 + a] * f); clampP(b + 10 + a, 0, 6); } }
         for (int s = 0; s < 6; s++) {
-            const int q = 75 + s * 4, src = (int)jsRound(P[q]); if (src < 1 || src > 4) continue;
-            const int l = std::min(3, std::max(0, (int)jsRound(P[q + 1]) - 1)), tg = (int)jsRound(P[q + 2]), b = 100 + l * 100; const double v = P[q + 3] * lv[src - 1];
+            const int q = 75 + s * 4, src = (int)jsRound(P[q]); if (src < 1 || src > 6) continue;
+            const double sv = src == 5 ? P[500] : src == 6 ? P[28] : lv[src - 1];   // 5 mod wheel, 6 pitch bend
+            const int l = std::min(3, std::max(0, (int)jsRound(P[q + 1]) - 1)), tg = (int)jsRound(P[q + 2]), b = 100 + l * 100; const double v = P[q + 3] * sv;
             if (tg == 0) { for (int a = 0; a < 3; a++) { P[b + 10 + a] = (float)(P[b + 10 + a] * (1 + v)); clampP(b + 10 + a, 0, 6); } }
             else if (tg <= 3) P[b + 7 + tg - 1] = (float)(P[b + 7 + tg - 1] + v * 180);
             else if (tg <= 6) P[b + 4 + tg - 4] = (float)(P[b + 4 + tg - 4] + v);
@@ -245,11 +305,17 @@ public:
             else if (tg <= 39) { const int fs = (tg - 8) >> 2, pi = (tg - 8) & 3, a = pi < 3 ? b + 20 + fs * 5 + 2 + pi : b + 89 + fs; P[a] = (float)(P[a] + v); clampP(a, 0, 1); }
         }
     }
+    // with the arpeggiator running, a block is worked in 32-sample pieces so its steps land within 0.7 ms
     void process(float* oL, float* oR, int n, const float* iL, const float* iR) {
+        if (P[501] >= 0.5 && nkeys && n > 32) { for (int o = 0; o < n; o += 32) { const int m = std::min(32, n - o); process1(oL + o, oR + o, m, iL ? iL + o : iL, iR ? iR + o : iR); } return; }
+        process1(oL, oR, n, iL, iR);
+    }
+    void process1(float* oL, float* oR, int n, const float* iL, const float* iR) {
         const double dt = n / sr, k = 1 - std::exp(-dt / 0.02);
         timeline();
         for (int a = 0; a < NP; a++) { const double d = (double)T[a] - (double)Q[a]; if (d != 0) Q[a] = d < 1e-6 && d > -1e-6 ? T[a] : (float)((double)Q[a] + d * k); }
         std::copy(Q, Q + NP, P);
+        arpTick();
         for (int i = 0; i < 4; i++) runLfo(lfo[i], dt);
         react(n, iL, iR);
         const double master = P[0];
@@ -559,7 +625,7 @@ private:
         y.inc = P[b + 1] * (P[b + 18] >= 0.5 ? std::pow(2.0, ((y.seq ? y.note : note) - 60 + P[28] * P[29]) / 12) : 1) / sr;
         // pitch envelope: each note starts Pitch drop semitones away (98) and glides home over Pitch time (99)
         y.kp = std::exp(-4 / (sr * std::max(0.001, (double)P[b + 99])));
-        y.gt = y.seq ? y.held : P[6] >= 0.5 ? (held > 0 ? 1 : 0) : 1;
+        y.gt = y.seq ? y.held : P[501] >= 0.5 ? arpGate : P[6] >= 0.5 ? (held > 0 ? 1 : 0) : 1;
         y.ka = 1 / (std::max(0.0005, (double)P[b + 77]) * sr); y.kd = 1 - std::exp(-4 / (sr * std::max(0.002, (double)P[b + 78])));
         y.kr = 1 - std::exp(-4 / (sr * std::max(0.002, (double)P[b + 80]))); y.sus = P[b + 79];
         y.lvl = P[b]; y.phs = P[b + 2] / 360.0; y.gin = P[b + 19]; y.swap = P[b + 76] >= 0.5 ? 1 : 0;

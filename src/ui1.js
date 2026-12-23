@@ -63,8 +63,22 @@
   P(73, 'react.pulseAmount', 'Pulse amount', 0, 2, 0.5, { dec: 2, short: 'Pulse' });
   P(74, 'input.zGain', 'Input Z depth', 0, 2, 1, { dec: 2, short: 'Z depth' });
   P(99, 'react.glide', 'React glide', 0, 1, 0.15, { unit: ' s', dec: 2, short: 'Glide' });
+  /* 500 to 512: the mod wheel and the arpeggiator */
+  P(500, 'modWheel', 'Mod wheel', 0, 1, 0, { pct: 1, short: 'Mod' });
+  P(501, 'arp.on', 'Arpeggiator', 0, 1, 0, { bool: 1, short: 'Arp' });
+  P(502, 'arp.mode', 'Arp pattern', 0, 10, 0, { disc: 1, dec: 0, short: 'Pattern' });
+  P(503, 'arp.rate', 'Arp rate', 0, 11, 2, { disc: 1, dec: 0, short: 'Rate' });
+  P(504, 'arp.octaves', 'Arp octaves', 1, 4, 1, { disc: 1, dec: 0, short: 'Octaves' });
+  P(505, 'arp.octaveDir', 'Arp octave direction', 0, 2, 0, { disc: 1, dec: 0, short: 'Octave way' });
+  P(506, 'arp.gate', 'Arp gate', 0.05, 1, 0.6, { pct: 1, short: 'Gate' });
+  P(507, 'arp.swing', 'Arp swing', 0, 0.5, 0, { pct: 1, short: 'Swing' });
+  P(508, 'arp.latch', 'Arp latch', 0, 1, 0, { bool: 1, short: 'Latch' });
+  P(509, 'arp.ratchet', 'Arp repeats', 1, 4, 1, { disc: 1, dec: 0, short: 'Repeats' });
+  P(510, 'arp.rests', 'Arp rests', 0, 1, 0, { pct: 1, short: 'Rests' });
+  P(511, 'arp.steps', 'Arp steps', 0, 16, 0, { disc: 1, dec: 0, short: 'Steps' });
+  P(512, 'arp.retrigger', 'Arp retrigger', 0, 1, 1, { bool: 1, short: 'Retrigger' });
   for (var rm0 = 0; rm0 < 6; rm0++) {
-    P(75 + rm0 * 4, 'react.route' + (rm0 + 1) + '.band', 'React ' + (rm0 + 1) + ' band', 0, 4, 0, { disc: 1, dec: 0, short: 'Band' });
+    P(75 + rm0 * 4, 'react.route' + (rm0 + 1) + '.band', 'React ' + (rm0 + 1) + ' band', 0, 6, 0, { disc: 1, dec: 0, short: 'Band' });
     P(76 + rm0 * 4, 'react.route' + (rm0 + 1) + '.layer', 'React ' + (rm0 + 1) + ' layer', 1, 4, 1, { disc: 1, dec: 0, short: 'Layer' });
     P(77 + rm0 * 4, 'react.route' + (rm0 + 1) + '.target', 'React ' + (rm0 + 1) + ' target', 0, 39, 2, { disc: 1, dec: 0, short: 'Target' });
     P(78 + rm0 * 4, 'react.route' + (rm0 + 1) + '.amount', 'React ' + (rm0 + 1) + ' amount', -1, 1, 0.5, { dec: 2, short: 'Amount' });
@@ -830,7 +844,7 @@
     }
   }
   /* a starting map for common controllers; every entry can be changed or removed in the Mod tab */
-  var MIDI_DEFAULT = { 7: 0, 20: 100, 21: 200, 22: 300, 23: 400, 24: 101, 25: 201, 26: 301, 27: 401, 73: 177, 75: 178, 79: 179, 72: 180, 74: 122, 71: 123 };
+  var MIDI_DEFAULT = { 1: 500, 7: 0, 20: 100, 21: 200, 22: 300, 23: 400, 24: 101, 25: 201, 26: 301, 27: 401, 73: 177, 75: 178, 79: 179, 72: 180, 74: 122, 71: 123 };
   if (navigator.requestMIDIAccess) {
     try {
       navigator.requestMIDIAccess().then(function (acc) {

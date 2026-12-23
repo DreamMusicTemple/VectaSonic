@@ -313,7 +313,7 @@
   }
   /* Program chain: presets and scripts that follow one another after a set number of bars */
   /* Global > Audio react: the pulse, and six routings from a band to a layer's size, rotation, position, level or any effect setting */
-  var RBANDS = ['Off', 'Whole level', 'Low', 'Mid', 'High'];
+  var RBANDS = ['Off', 'Whole level', 'Low', 'Mid', 'High', 'Mod wheel', 'Pitch bend'];
   function reactTargets(l) {
     var t = ['Size', 'Rotate X', 'Rotate Y', 'Rotate Z', 'Move X', 'Move Y', 'Move Z', 'Level'], b = 100 + l * 100;
     for (var s = 0; s < 8; s++) {
@@ -329,9 +329,8 @@
   }
   function reactBlock() {
     var on = gp(66) >= 0.5, out = [h('div', { class: 'trio' }, toggle(66, 'Audio react', 'insp', 'grow'))];
-    if (!on) return h('div', { id: 'reactBox' }, out);
-    out.push(slider(67, 'Sensitivity', 'insp'), slider(99, 'Glide', 'insp'), slider(68, 'Release', 'insp'), slider(69, 'Low to', 'insp'), slider(70, 'High from', 'insp'));
-    out.push(h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Pulse' }),
+    if (on) out.push(slider(67, 'Sensitivity', 'insp'), slider(99, 'Glide', 'insp'), slider(68, 'Release', 'insp'), slider(69, 'Low to', 'insp'), slider(70, 'High from', 'insp'));
+    if (on) out.push(h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Pulse' }),
       pick(71, 'reactPulseLayer', 'Layer that pulses', [[0, 'No layer'], [1, 'Layer 1'], [2, 'Layer 2'], [3, 'Layer 3'], [4, 'Layer 4'], [5, 'All layers']]),
       pick(72, 'reactPulseBand', 'Band the pulse follows', [[0, 'Level'], [1, 'Low'], [2, 'Mid'], [3, 'High']])), slider(73, 'Amount', 'insp'));
     for (var r = 0; r < 6; r++) (function (r) {
@@ -344,6 +343,20 @@
         slider(q + 3, 'Amount', 'insp'));
     })(r);
     return h('div', { id: 'reactBox' }, out);
+  }
+  /* Global > Arpeggiator */
+  var ARPMODES = ['Up', 'Down', 'Up and down', 'Down and up', 'Up and down, ends twice', 'Random', 'As played', 'Converge (outside in)', 'Diverge (inside out)', 'Low note between each', 'High note between each'];
+  var ARPRATES = ['1/32', '1/16 triplet', '1/16', '1/8 triplet', '1/16 dotted', '1/8', '1/4 triplet', '1/8 dotted', '1/4', '1/4 dotted', '1/2', '1 bar'];
+  function arpBlock() {
+    var on = gp(501) >= 0.5, out = [h('div', { class: 'trio' }, toggle(501, 'Arpeggiator', 'insp', 'grow'), on ? toggle(508, 'Latch', 'insp', 'grow') : null, on ? toggle(512, 'Retrigger', 'insp', 'grow') : null)];
+    if (on) out.push(
+      h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Pattern' }), pick(502, 'arpMode', 'Arpeggiator pattern', ARPMODES.map(function (n, i) { return [i, n]; }))),
+      h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Rate' }), pick(503, 'arpRate', 'Arpeggiator rate', ARPRATES.map(function (n, i) { return [i, n]; }))),
+      h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Octaves' }), pick(504, 'arpOct', 'Arpeggiator octaves', [[1, '1'], [2, '2'], [3, '3'], [4, '4']]),
+        pick(505, 'arpOctDir', 'Octave direction', [[0, 'Up'], [1, 'Down'], [2, 'Both ways']])),
+      slider(506, 'Gate', 'insp'), slider(507, 'Swing', 'insp'), slider(509, 'Repeats', 'insp'), slider(510, 'Rests', 'insp'), slider(511, 'Steps', 'insp', function (v) { return Math.round(v) ? Math.round(v) + ' then restart' : 'Whole pattern'; }));
+    out.push(note('Hold keys (on screen, MIDI or the piano roll in Keys) and the arpeggiator plays them one at a time in time with the tempo. It drives every layer that is not playing its own piano roll.'));
+    return h('div', { id: 'arpBox' }, out);
   }
   function maskBlock() {
     var rows = [0, 1, 2, 3].map(function (k) {
@@ -518,8 +531,9 @@
       note('Left channel drives X (across), right channel drives Y (up). Auto: the chosen layer draws the incoming signal whenever one arrives and goes back to its own object when it stops. Load Vektur Sonic FX after Vektur Vortex in a host such as AUM, or open both apps side by side. The layer\'s Input gain and Swap settings apply.'),
       h('div', null, Math.round(gp(21)) === 3 ? slider(74, 'Z depth', 'insp') : null,
       Math.round(gp(21)) === 3 ? note('XY shape draws the input purely as a scope picture: left is X, right is Y, both always on, with no help for mono sound. Z depth lifts the picture into depth by the sum of left and right, so turning the layer (Rotate X and Y, or a Spin effect) shows it in 3D.') : null),
-      sec('Audio react'), reactBlock(),
-      note('Audio react listens to the input (the sound coming into Vektur Sonic FX, or the microphone in the app) and splits it into Low, Mid and High bands. Pulse makes a layer swell with the loudness of one band. Each Route sends a band to one layer\'s size, rotation (X, Y, Z), position (X, Y, Z), level, or any setting of its eight effects; Amount sets how far and which way. Low band up to and High band from set where the bands split. With Input on Off the layers keep their own shapes and simply react.'),
+      sec('Arpeggiator'), arpBlock(),
+      sec('Audio react and routes'), reactBlock(),
+      note('Audio react listens to the input (the sound coming into Vektur Sonic FX, or the microphone in the app) and splits it into Low, Mid and High bands. Pulse makes a layer swell with the loudness of one band. Routes also take the Mod wheel and Pitch bend, which work with Audio react off. Each Route sends a band to one layer\'s size, rotation (X, Y, Z), position (X, Y, Z), level, or any setting of its eight effects; Amount sets how far and which way. Low band up to and High band from set where the bands split. With Input on Off the layers keep their own shapes and simply react.'),
       sec('Camera'), h('div', { class: 'trio' }, toggle(10, 'Camera on', 'insp', 'grow'), toggle(11, 'L1', 'insp'), toggle(12, 'L2', 'insp'), toggle(13, 'L3', 'insp'), toggle(14, 'L4', 'insp')),
       slider(15, 'Height', 'insp'), slider(16, 'Distance', 'insp'), slider(17, 'Bank', 'insp'), slider(18, 'Axis Y', 'insp'), slider(19, 'Axis X', 'insp'), slider(20, 'Speed', 'insp'),
       note('The camera flies round the layers you pick, all together, with the Fly around script. Speed is in turns per bar, locked to the tempo. Height looks down from above or up from below, Distance sets how close it flies, Bank tilts the horizon. Axis Y is how much of the loop goes round; Axis X is how much goes over the top and underneath.'),
@@ -913,6 +927,7 @@
 
   /* ---------- keys ---------- */
   function buildKeys() {
+    clearGroup('keys');
     var kb = h('div', { class: 'kb' }), whites = [0, 2, 4, 5, 7, 9, 11], wi = 0, n;
     var mk = function (n, cls, left) {
       var k = h('button', { type: 'button', class: cls, 'aria-label': 'Note ' + n });
@@ -923,7 +938,18 @@
     };
     for (n = 48; n <= 72; n++) if (whites.indexOf(n % 12) >= 0) kb.append(mk(n, 'wk'));
     for (n = 48; n <= 72; n++) { if (whites.indexOf(n % 12) >= 0) wi++; else kb.append(mk(n, 'bk', wi * 100 / 15)); }
-    rc($('#keys'), kb);
+    /* two wheels left of the keys: Bend springs back to the middle when let go; Mod stays where it is put */
+    var wheel = function (a, label, spring) {
+      var lo = PARAMS[a].min, hi = PARAMS[a].max, el = h('div', { class: 'wheel', role: 'slider', 'aria-label': label, tabindex: '0' }, h('div', { class: 'wheel-cap' }), h('span', { class: 'wheel-lab', text: label }));
+      var show = function () { var v = (gp(a) - lo) / (hi - lo); el.querySelector('.wheel-cap').style.bottom = (v * 100) + '%'; el.setAttribute('aria-valuenow', gp(a).toFixed(2)); };
+      var at = function (e) { var r = el.getBoundingClientRect(), v = 1 - (e.clientY - r.top) / r.height; setParam(a, lo + Math.max(0, Math.min(1, v)) * (hi - lo)); show(); };
+      el.addEventListener('pointerdown', function (e) { el.setPointerCapture(e.pointerId); at(e); e.preventDefault(); });
+      el.addEventListener('pointermove', function (e) { if (el.hasPointerCapture(e.pointerId)) at(e); });
+      ['pointerup', 'pointercancel'].forEach(function (n) { el.addEventListener(n, function () { if (spring) { setParam(a, 0); show(); } }); });
+      bind(a, show, 'keys'); show();
+      return el;
+    };
+    rc($('#keys'), h('div', { class: 'kbwrap' }, h('div', { class: 'wheels' }, wheel(28, 'Bend', true), wheel(500, 'Mod', false)), kb));
   }
   var KMAP = { a: 60, w: 61, s: 62, e: 63, d: 64, f: 65, t: 66, g: 67, y: 68, h: 69, u: 70, j: 71, k: 72 };
   document.addEventListener('keydown', function (e) { if (e.repeat || e.metaKey || e.ctrlKey || /INPUT|TEXTAREA|SELECT/.test(e.target.tagName)) return; var n = KMAP[e.key]; if (n) noteOn(n); });

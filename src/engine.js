@@ -480,6 +480,8 @@ function VSEngineFactory() {
       /* the camera: one copy of the fly-around script per layer, run last on the layers chosen in the Global section */
       this.cam = null;
       this.viz = new Float32Array(VB * 14); this.vi = 0;
+      /* arpeggiator: keys in the order pressed, keys physically down (for Latch), the step it started on, the last step played */
+      this.keys = []; this.phys = []; this.arpK0 = 0; this.arpStep = -1e9; this.arpGate = 0; this.arpSeq = [];
       this.time = 0; this.beat = 0; this.note = 60; this.held = 0; this.mx = 0; this.my = 0; this.regen = 0;
       this.lv = new Float32Array(NL); this.chain = [];
       /* external input (Vektur Vortex): a ring of samples sent from the page, and the auto-detect state */
@@ -559,8 +561,8 @@ function VSEngineFactory() {
         /* per-layer sequenced notes: while a layer is sequenced it sounds only during its notes */
         case 'lnote': L.seq = true; if (m.on) { L.note = m.n; L.held = 1; L.st = 0; L.pe = this.P[198 + m.l * 100]; } else L.held = 0; break;
         case 'lseq': L.seq = !!m.on; if (!L.seq) L.held = 0; break;
-        case 'note': if (m.on) { this.note = m.n; this.held++; for (let i = 0; i < NL; i++) if (!this.L[i].seq) { this.L[i].st = 0; this.L[i].pe = this.P[198 + i * 100]; } } else this.held = Math.max(0, this.held - 1); break;
-        case 'allNotesOff': this.held = 0; break;
+        case 'note': if (m.on) this.noteOn(m.n); else this.noteOff(m.n); break;
+        case 'allNotesOff': this.held = 0; this.keys.length = 0; this.phys.length = 0; break;
         case 'env': this.mx = m.x; this.my = m.y; break;
         case 'trackBegin': { const n = Math.max(0, Math.min(48000 * 60 * 12, m.n | 0)); this.trN = 0; this.trL = n ? new Float32Array(n) : null; this.trR = n ? new Float32Array(n) : null; this.trSr = m.sr > 0 ? m.sr : 48000; if (n) this.trN = n; break; }
         /* buf holds n frames of left, then n frames of right */
@@ -718,7 +720,7 @@ function VSEngineFactory() {
       /* pitch envelope: each note starts Pitch drop semitones away (98) and glides home over Pitch time (99); drums get their thump from this */
       L.kp = Math.exp(-4 / (this.sr * Math.max(0.001, P[b + 99])));
       /* envelope: gated by the layer's piano-roll notes, or by the keyboard when 'sound only while a key is held' is on; otherwise always open */
-      L.gt = L.seq ? L.held : P[6] >= 0.5 ? (this.held > 0 ? 1 : 0) : 1;
+      L.gt = L.seq ? L.held : P[501] >= 0.5 ? this.arpGate : P[6] >= 0.5 ? (this.held > 0 ? 1 : 0) : 1;
       L.ka = 1 / (Math.max(0.0005, P[b + 77]) * this.sr); L.kd = 1 - Math.exp(-4 / (this.sr * Math.max(0.002, P[b + 78])));
       L.kr = 1 - Math.exp(-4 / (this.sr * Math.max(0.002, P[b + 80]))); L.sus = P[b + 79];
       L.lvl = P[b]; L.phs = P[b + 2] / 360; L.gin = P[b + 19]; L.swap = P[b + 76] >= 0.5 ? 1 : 0;
@@ -1087,7 +1089,10 @@ function VSEngineFactory() {
        setting. The changes go into this block's working settings only (P is refilled from the stored values every block). */
     react(n, iL, iR) {
       const P = this.P, sr = this.sr, e = this.renv, lv = this.rlev;
-      if (P[66] < 0.5) { lv[0] = lv[1] = lv[2] = lv[3] = 0; this.rsm.fill(0); return; }
+      let any = false; for (let s = 0; s < 6; s++) { const r = Math.round(P[75 + s * 4]); if (r === 5 || r === 6) any = true; }
+      const reactOn = P[66] >= 0.5;
+      if (!reactOn) { lv[0] = lv[1] = lv[2] = lv[3] = 0; this.rsm.fill(0); if (!any) return; }
+      else {
       const cl = 1 - Math.exp(-TAU * P[69] / sr), ch = 1 - Math.exp(-TAU * P[70] / sr), at = 1 - Math.exp(-1 / (sr * 0.01)), rl = 1 - Math.exp(-1 / (sr * Math.max(0.01, P[68])));
       for (let i = 0; i < n; i++) {
         const x = iL ? (iL[i] + (iR ? iR[i] : iL[i])) * 0.5 : 0;
@@ -1100,13 +1105,16 @@ function VSEngineFactory() {
       /* Glide (global 99): every band eases toward its new value over about that many seconds, so motion flows */
       const gk = 1 - Math.exp(-n / (sr * Math.max(0.005, P[99]))), sm = this.rsm;
       for (let j = 0; j < 4; j++) { const v = e[j] * g * KN[j]; sm[j] += ((v > 1.5 ? 1.5 : v) - sm[j]) * gk; lv[j] = sm[j]; }
+      }
       const clampP = (a, lo, hi) => { P[a] = P[a] < lo ? lo : P[a] > hi ? hi : P[a]; };
       /* pulse: size swells with the chosen band */
       const pl = Math.round(P[71]), pb = Math.min(3, Math.max(0, Math.round(P[72])));
-      if (pl > 0) for (let l = 0; l < NL; l++) if (pl === 5 || pl - 1 === l) { const b = 100 + l * 100, f = 1 + P[73] * lv[pb]; for (let a = 0; a < 3; a++) { P[b + 10 + a] *= f; clampP(b + 10 + a, 0, 6); } }
+      if (reactOn && pl > 0) for (let l = 0; l < NL; l++) if (pl === 5 || pl - 1 === l) { const b = 100 + l * 100, f = 1 + P[73] * lv[pb]; for (let a = 0; a < 3; a++) { P[b + 10 + a] *= f; clampP(b + 10 + a, 0, 6); } }
       for (let s = 0; s < 6; s++) {
-        const q = 75 + s * 4, src = Math.round(P[q]); if (src < 1 || src > 4) continue;
-        const l = Math.min(3, Math.max(0, Math.round(P[q + 1]) - 1)), tg = Math.round(P[q + 2]), v = P[q + 3] * lv[src - 1], b = 100 + l * 100;
+        const q = 75 + s * 4, src = Math.round(P[q]); if (src < 1 || src > 6) continue;
+        /* sources: 1 level, 2 low, 3 mid, 4 high (Audio react), 5 mod wheel, 6 pitch bend */
+        const sv = src === 5 ? P[500] : src === 6 ? P[28] : lv[src - 1];
+        const l = Math.min(3, Math.max(0, Math.round(P[q + 1]) - 1)), tg = Math.round(P[q + 2]), v = P[q + 3] * sv, b = 100 + l * 100;
         if (tg === 0) { for (let a = 0; a < 3; a++) { P[b + 10 + a] *= 1 + v; clampP(b + 10 + a, 0, 6); } }
         else if (tg <= 3) P[b + 7 + tg - 1] += v * 180;
         else if (tg <= 6) P[b + 4 + tg - 4] += v;
@@ -1114,13 +1122,71 @@ function VSEngineFactory() {
         else if (tg <= 39) { const fs = (tg - 8) >> 2, pi = (tg - 8) & 3, a = pi < 3 ? b + 20 + fs * 5 + 2 + pi : b + 89 + fs; P[a] += v; clampP(a, 0, 1); }
       }
     }
+    noteOn(nn) {
+      const P = this.P, arp = P[501] >= 0.5;
+      if (arp && P[508] >= 0.5 && !this.phys.length) this.keys.length = 0;   /* Latch: a new chord replaces the held one */
+      if (this.phys.indexOf(nn) < 0 && this.phys.length < 32) this.phys.push(nn);
+      if (this.keys.indexOf(nn) < 0 && this.keys.length < 32) { if (!this.keys.length) { this.arpK0 = -1; this.arpStep = -1e9; } this.keys.push(nn); }
+      this.held++;
+      if (arp) return;
+      this.note = nn;
+      for (let i = 0; i < NL; i++) if (!this.L[i].seq) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; }
+    }
+    noteOff(nn) {
+      let i = this.phys.indexOf(nn); if (i >= 0) this.phys.splice(i, 1);
+      if (!(this.P[501] >= 0.5 && this.P[508] >= 0.5)) { i = this.keys.indexOf(nn); if (i >= 0) this.keys.splice(i, 1); }
+      this.held = Math.max(0, this.held - 1);
+    }
+    /* Arpeggiator (globals 501 to 512): turns the held keys into a pattern in step with the tempo. Modes: 0 up, 1 down,
+       2 up-down, 3 down-up, 4 up and down (ends twice), 5 random, 6 as played, 7 converge, 8 diverge, 9 low note
+       between each, 10 high note between each. Octaves add copies above, below or both. Swing delays every second step;
+       Ratchet repeats each step; Rests skip steps at random (the same on every pass); Steps restarts the pattern. */
+    arpTick() {
+      const P = this.P, K = this.keys;
+      if (!(P[501] >= 0.5) || !K.length) { this.arpGate = 0; return; }
+      const RB = [0.125, 1 / 6, 0.25, 1 / 3, 0.375, 0.5, 2 / 3, 0.75, 1, 1.5, 2, 4];
+      const SL = RB[Math.min(11, Math.max(0, Math.round(P[503])))], sw = P[507], b = this.beat;
+      const pr = Math.floor(b / (2 * SL)), x = b - pr * 2 * SL, l1 = SL * (1 + sw);
+      let k, st, len; if (x < l1) { k = pr * 2; st = pr * 2 * SL; len = l1; } else { k = pr * 2 + 1; st = pr * 2 * SL + l1; len = SL * (1 - sw); }
+      if (this.arpK0 < 0) this.arpK0 = k;
+      const R = Math.max(1, Math.min(4, Math.round(P[509]))), sl = len / R, sub = Math.min(R - 1, Math.floor((b - st) / sl)), inG = (b - st) - sub * sl < Math.max(0.05, P[506]) * sl;
+      let idx = k - this.arpK0; const stp = Math.round(P[511]); if (stp > 0) idx = ((idx % stp) + stp) % stp;
+      /* the pattern: the held keys (sorted, or as played), octave copies, then the order for the mode */
+      const mode = Math.round(P[502]), O = Math.max(1, Math.min(4, Math.round(P[504]))), om = Math.round(P[505]);
+      const base = mode === 6 ? K.slice() : K.slice().sort((a, c) => a - c), E = this.arpSeq; E.length = 0;
+      const oc = [0]; for (let j = 1; j < O; j++) { if (om === 1) oc.push(-j); else if (om === 2) { oc.push(j % 2 ? (j + 1) / 2 : -j / 2); } else oc.push(j); }
+      for (let a = 0; a < oc.length; a++) for (let c = 0; c < base.length; c++) E.push(base[c] + 12 * oc[a]);
+      if (mode !== 6) E.sort((a, c) => a - c);
+      const n0 = E.length; let seq = E;
+      if (mode === 1) seq = E.slice().reverse();
+      else if (mode === 2 || mode === 3 || mode === 4) { const up = E.slice(), dn = E.slice().reverse(); seq = mode === 4 ? up.concat(dn) : mode === 2 ? up.concat(dn.slice(1, n0 - 1)) : dn.concat(up.slice(1, n0 - 1)); }
+      else if (mode === 7 || mode === 8) { const o2 = []; let lo = 0, hi = n0 - 1; while (lo <= hi) { o2.push(E[lo]); if (hi !== lo) o2.push(E[hi]); lo++; hi--; } seq = mode === 7 ? o2 : o2.reverse(); }
+      else if (mode === 9 || mode === 10) { const o2 = [], pin = mode === 9 ? E[0] : E[n0 - 1], rest = mode === 9 ? E.slice(1) : E.slice(0, n0 - 1); if (!rest.length) o2.push(pin); for (let c = 0; c < rest.length; c++) { o2.push(pin); o2.push(rest[c]); } seq = o2; }
+      const L2 = seq.length, nn = mode === 5 ? seq[Math.floor(ihash(idx * 31 + this.arpK0 * 7 + 1) * L2) % L2] : seq[((idx % L2) + L2) % L2];
+      const rest = P[510] > 0 && ihash(idx * 17 + this.arpK0 * 3 + 5) < P[510];
+      const id = k * 4 + sub;
+      if (id !== this.arpStep) {
+        this.arpStep = id;
+        if (!rest) { this.note = nn; if (P[512] >= 0.5 || sub === 0) for (let i = 0; i < NL; i++) if (!this.L[i].seq) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; } }
+      }
+      this.arpGate = !rest && inG ? 1 : 0;
+    }
+    /* with the arpeggiator running, a block is worked in 32-sample pieces, so its steps land within 0.7 ms */
     process(oL, oR, n, iL, iR) {
+      if (this.P[501] >= 0.5 && this.keys.length && n > 32) {
+        for (let o = 0; o < n; o += 32) { const m = Math.min(32, n - o); this.process1(oL.subarray(o, o + m), oR.subarray(o, o + m), m, iL ? iL.subarray(o, o + m) : iL, iR ? iR.subarray(o, o + m) : iR); }
+        return;
+      }
+      this.process1(oL, oR, n, iL, iR);
+    }
+    process1(oL, oR, n, iL, iR) {
       const P = this.P, T = this.T, sr = this.sr, dt = n / sr, o = this.o, viz = this.viz, Ls = this.L;
       const k = 1 - Math.exp(-dt / 0.02);
       const Q = this.Q;
       this.timeline();
       for (let a = 0; a < NP; a++) { const d = T[a] - Q[a]; if (d !== 0) Q[a] = d < 1e-6 && d > -1e-6 ? T[a] : Q[a] + d * k; }
       P.set(Q);
+      this.arpTick();
       for (let i = 0; i < 4; i++) {
         const o = this.lfo[i]; if (!o.on || !o.dests.length) continue;
         let ph, cyc;

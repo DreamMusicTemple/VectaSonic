@@ -121,6 +121,19 @@ run('input auto, nothing arriving', 60); setSig(0.6, 220, 330); run('input auto,
 send({ t: 'p', a: 21, v: 2, i: 1 }); send({ t: 'p', a: 22, v: 1, i: 1 }); setSig(0.4, 110, 165); run('input always on layer 1', 120); send({ t: 'p', a: 21, v: 0, i: 1 }); run('input off', 60); setSig(0, 0, 0);
 // mono input (left = right): drawn as a figure, Y a quarter cycle later
 send({ t: 'p', a: 21, v: 1, i: 1 }); send({ t: 'p', a: 22, v: 1, i: 1 }); setSig(0.5, 110, 110); run('mono input becomes a figure', 600); setSig(0.5, 110, 165); run('stereo again', 300); setSig(0, 0, 0); send({ t: 'p', a: 21, v: 0, i: 1 });
+// arpeggiator: every pattern, octaves both ways, swing, repeats, rests, steps, latch; mod wheel and pitch bend routes
+for (let mode = 0; mode <= 10; mode++) {
+  fresh(); send({ t: 'all', buf: base({ 1: 128, 6: 0, 501: 1, 502: mode, 503: [2, 1, 5, 3, 4, 0, 6, 7, 2, 2, 8][mode], 504: 1 + (mode % 4), 505: mode % 3, 506: 0.55, 507: mode % 2 ? 0.25 : 0, 508: 0, 509: 1 + (mode % 3), 510: mode === 5 ? 0.3 : 0, 511: mode === 8 ? 5 : 0, 512: mode === 4 ? 0 : 1, 177: 0.002, 178: 0.05, 179: 0.6, 180: 0.03 }) });
+  send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 });
+  send({ t: 'note', on: 1, n: 60 }); send({ t: 'note', on: 1, n: 64 }); send({ t: 'note', on: 1, n: 67 }); if (mode > 5) send({ t: 'note', on: 1, n: 71 });
+  run('arp mode ' + mode, 300); send({ t: 'note', on: 0, n: 64 }); run('arp mode ' + mode + ' one key up', 150);
+  send({ t: 'note', on: 0, n: 60 }); send({ t: 'note', on: 0, n: 67 }); send({ t: 'note', on: 0, n: 71 }); run('arp mode ' + mode + ' released', 60);
+}
+fresh(); send({ t: 'all', buf: base({ 1: 120, 501: 1, 508: 1, 503: 2 }) }); send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 });
+send({ t: 'note', on: 1, n: 48 }); send({ t: 'note', on: 1, n: 55 }); send({ t: 'note', on: 0, n: 48 }); send({ t: 'note', on: 0, n: 55 }); run('arp latch holds after release', 300);
+send({ t: 'note', on: 1, n: 62 }); run('arp latch: new chord replaces', 200); send({ t: 'allNotesOff' });
+fresh(); send({ t: 'all', buf: base({ 75: 5, 76: 1, 77: 3, 78: 0.8, 79: 6, 80: 1, 81: 4, 82: 0.5, 500: 0.7, 28: -0.4 }) }); send({ t: 'tab', l: 0, buf: table('Cube', 512), n: 512 });
+run('mod wheel and pitch bend routes, audio react off', 200);
 // audio react: band envelopes pulse layer 1 and drive rotation, position, level and effect settings; XY shape input with depth
 {
   const R = { 66: 1, 67: 1.5, 68: 0.12, 99: 0.15, 69: 200, 70: 2500, 71: 1, 72: 1, 73: 0.8,
