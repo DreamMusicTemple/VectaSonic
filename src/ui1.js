@@ -904,6 +904,7 @@
     var SG = 'Signal glyphs', LF = function (o) { return Object.assign({ on: true, shape: 0, bi: true, sync: true, hz: 1, div: 5, dests: [] }, o); };
     var GLOBE = { shape: 'Wire globe', p: { 0: 0.95, 1: 82.5, 3: 512, 14: 0.3, 16: 1 }, fx: [[3, 0.53, 0.5, 0], [3, 0.52, 0, 0]] };
     var MORE = [
+      ['Spiral engine', { group: 'Spirals', view: 'solo', g: { 1: 110, 3: 0.5 }, L: [{ shape: 'Script', lib: 'Spiral engine', p: { 1: 82.5, 3: 2048, 13: 150, 60: 7.5 / 31.5, 63: 0.5 + 0.1 / 8, 66: 0.25, 67: 0.75, 69: 0.3, 70: 0.5 + 0.08 / 4, 71: 0.5, 72: 0.5 + 0.12 / 4, 74: 0.5 + 0.05 / 4, 75: 0.6 } }] }],
       ['Trench run', { group: 'Flight and objects', view: 'stack', g: { 1: 132, 3: 0.35 }, L: [{ shape: 'Script', lib: 'Trench flight', p: { 1: 55, 3: 2048, 13: 130, 60: 1 / 3 } }, { shape: 'Script', lib: 'Trench flight', p: { 0: 0.7, 1: 82.5, 3: 1024, 13: 200, 60: 2 / 3 } }, { shape: 'Script', lib: 'Trench flight', p: { 0: 0.6, 1: 110, 3: 256, 13: 345, 60: 1 } }] }],
       ['Tesseract turning', { group: 'Flight and objects', view: 'solo', g: { 1: 100, 3: 0.5 }, L: [{ shape: 'Script', lib: 'Tesseract', p: { 1: 55, 3: 2048, 13: 185, 107: 20, 108: 30 }, fx: [[3, 0.56, 0.4, 0]] }] }],
       ['Cube into a cross', { group: 'Flight and objects', view: 'solo', g: { 1: 96, 3: 0.5 }, L: [{ shape: 'Script', lib: 'Cube unfolding', p: { 1: 82.5, 3: 1024, 13: 140, 107: 35, 108: -30 } }] }],
