@@ -136,7 +136,7 @@
       var rows = [];
       if (p.bool) rows.push(note('On and off switches can have keyframes but not an LFO.'));
       else {
-        rows.push(h('div', { class: 'trio' }, S.lfos.map(function (o, i) {
+        rows.push(h('div', { class: 'trio wrap' }, S.lfos.slice(0, 8).map(function (o, i) {
           var has = o.dests.some(function (d) { return d.a === a; });
           return btn('LFO ' + (i + 1) + (has ? ' ✓' : ''), function () {
             var k = -1; o.dests.forEach(function (d, j) { if (d.a === a) k = j; });
@@ -144,11 +144,11 @@
             sendLfo(i); save(); lfos();
           }, 'grow', has);
         })));
-        S.lfos.forEach(function (o, i) {
+        S.lfos.slice(0, 8).forEach(function (o, i) {
           o.dests.forEach(function (d) {
             if (d.a !== a) return;
             var push = function () { sendLfo(i); save(); };
-            var r = h('input', { type: 'range', min: 0, max: 100, id: 'kfAmt' + i, value: Math.round(d.amt * 100) }), v = h('span', { class: 'val', text: Math.round(d.amt * 100) + '%' });
+            var r = h('input', { type: 'range', min: -100, max: 100, id: 'kfAmt' + i, value: Math.round(d.amt * 100) }), v = h('span', { class: 'val', text: Math.round(d.amt * 100) + '%' });
             r.addEventListener('input', function () { d.amt = r.value / 100; v.textContent = r.value + '%'; push(); });
             var shp = h('select', { id: 'kfShape' + i, 'aria-label': 'LFO ' + (i + 1) + ' shape' }, LFO_SHAPES.map(function (nm, k) { return h('option', { value: k, selected: o.shape === k, text: nm }); }));
             shp.addEventListener('change', function () { o.shape = +shp.value; push(); });
@@ -457,54 +457,112 @@
     body.append(slider(b + 13, 'Hue', 'insp'), slider(b + 14, 'Brightness', 'insp'), h('div', { class: 'trio' }, toggle(b + 15, 'Blank the beam between separate lines', 'insp', 'grow')),
       note('Colour and blanking drive the on-screen trace. A laser intensity output needs the native build.'));
   }
-  /* four LFOs: shape, one-way or two-way, free rate in Hz or tempo-synced, and up to eight destinations each */
+  /* the picture of an LFO's shape (two cycles) */
   function lfoWave(o) {
-    var d = '', i, u, hold = [0.3, 0.8, 0.15, 0.6], nz = [0.5, 0.2, 0.7, 0.4, 0.9, 0.3, 0.6, 0.1, 0.5];
+    var d = '', i, u, hold = [0.3, 0.8, 0.15, 0.6], nz = [0.5, 0.2, 0.7, 0.4, 0.9, 0.3, 0.6, 0.1, 0.5], rr = [0.9, 0.45], rp = [0.3, 0.75], rz = [0.4, 0.9, 0.2, 0.7, 0.5];
     for (i = 0; i <= 96; i++) {
-      var x = i / 96 * 2, ph = x % 1;
+      var x = i / 96 * 2, c = Math.min(1, Math.floor(x)), ph = (x % 1 + o.phase) % 1, r = rr[c];
       switch (o.shape) { case 0: u = 0.5 + 0.5 * Math.sin(Math.PI * 2 * ph); break; case 1: u = 1 - Math.abs(2 * ph - 1); break; case 2: u = ph < 0.5 ? 1 : 0; break; case 3: u = hold[Math.min(3, Math.floor(x * 2))]; break;
-        case 4: { var q = x * 4, k = Math.min(7, Math.floor(q)), f = q - k; u = nz[k] + (nz[k + 1] - nz[k]) * f * f * (3 - 2 * f); break; } case 5: u = ph; break; case 6: u = 1 - ph; break; case 7: u = (Math.exp(4 * ph) - 1) / 53.598; break; default: u = (Math.exp(4 * (1 - ph)) - 1) / 53.598; }
+        case 4: { var q = x * 4, k = Math.min(7, Math.floor(q)), f = q - k; u = nz[k] + (nz[k + 1] - nz[k]) * f * f * (3 - 2 * f); break; } case 5: u = ph; break; case 6: u = 1 - ph; break; case 7: u = (Math.exp(4 * ph) - 1) / 53.598; break;
+        case 8: u = (Math.exp(4 * (1 - ph)) - 1) / 53.598; break; case 9: u = nz[(i * 7) % 9]; break; case 10: u = 0.5 + (ph < 0.5 ? 0.5 : -0.5) * r; break; case 11: u = 0.5 + (0.5 - Math.abs(2 * ph - 1)) * r; break;
+        case 12: u = 0.5 + (ph - 0.5) * r; break; case 13: { var pk = rp[c]; u = ph < pk ? ph / pk : (1 - ph) / (1 - pk); break; } case 14: { var k2 = Math.min(3, Math.floor(x * 2)), f2 = x * 2 - Math.floor(x * 2); u = rz[k2] + (rz[k2 + 1] - rz[k2]) * f2; break; }
+        default: u = o.phase; }
+      if (o.inv) u = 1 - u;
       d += (i ? 'L' : 'M') + (i / 96 * 100).toFixed(1) + ' ' + (o.bi ? 28 - u * 26 : 15 - u * 13).toFixed(1);
     }
     var el = h('div', { class: 'lfow' });
     el.innerHTML = '<svg viewBox="0 0 100 30" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="100" y1="15" y2="15"/><path d="' + d + '"/></svg>';
     return el;
   }
-  function lfoUI(body) {
+  /* Mod tab: 8 LFOs, 6 envelopes, 2 breakpoint envelopes and 9 MIDI sources. One of each kind is shown at a time. */
+  var MODSEC = [['LFOs', 0, 8], ['Envelopes', 8, 6], ['Breakpoints', 14, 2], ['MIDI sources', 16, 9]];
+  function modUI(body) {
+    if (!S.ui.modPick || S.ui.modPick.length !== 4) S.ui.modPick = [0, 8, 14, 16];
     var groups = function () { return [h('optgroup', { label: 'Global' }, laneChoices(undefined, true).map(function (c) { return h('option', { value: c[0], text: c[1] }); }))].concat([0, 1, 2, 3].map(function (l) { return h('optgroup', { label: 'Layer ' + (l + 1) }, laneChoices(l, true).map(function (c) { return h('option', { value: c[0], text: c[1] }); })); })); };
-    S.lfos.forEach(function (o, i) {
-      var push = function () { sendLfo(i); save(); }, again = function () { push(); buildInsp(); };
-      var shape = h('select', { id: 'lfoShape' + i, 'aria-label': 'LFO ' + (i + 1) + ' shape' }, LFO_SHAPES.map(function (n, k) { return h('option', { value: k, selected: o.shape === k, text: n }); }));
-      shape.addEventListener('change', function () { o.shape = +shape.value; again(); });
-      var rate;
-      if (o.sync) {
-        var dv = h('select', { id: 'lfoDiv' + i, 'aria-label': 'LFO ' + (i + 1) + ' length' }, LFO_DIV.map(function (d, k) { return h('option', { value: k, selected: o.div === k, text: d[0] }); }));
-        dv.addEventListener('change', function () { o.div = +dv.value; push(); });
-        rate = h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Length' }), dv);
-      } else {
-        var toN = function (hz) { return Math.log(hz / 0.01) / Math.log(3000); }, r = h('input', { type: 'range', min: 0, max: 1000, id: 'lfoHz' + i, value: Math.round(toN(o.hz) * 1000) }), rv = h('span', { class: 'val', text: o.hz.toFixed(2) + ' Hz' });
-        r.addEventListener('input', function () { o.hz = 0.01 * Math.pow(3000, r.value / 1000); rv.textContent = o.hz.toFixed(2) + ' Hz'; push(); });
-        rate = h('label', { class: 'row' }, h('span', { class: 'lab', text: 'Rate' }), r, rv);
-        dblTap(rate, function () { o.hz = 1; r.value = Math.round(toN(1) * 1000); rv.textContent = '1.00 Hz'; push(); });
-      }
-      var add = h('select', { id: 'lfoAdd' + i, 'aria-label': 'Add a destination to LFO ' + (i + 1) }, h('option', { value: '', text: '+ Add destination' }), groups());
-      add.addEventListener('change', function () { if (add.value === '') return; var a = +add.value; if (!o.dests.some(function (d) { return d.a === a; }) && o.dests.length < 8) o.dests.push({ a: a, amt: 0.25 }); o.on = true; again(); });
-      body.append(h('div', { class: 'card lfo' },
-        h('div', { class: 'row' }, h('b', { text: 'LFO ' + (i + 1) }), h('span', { class: 'grow' }),
-          btn(o.bi ? 'Bipolar' : 'Polar', function () { o.bi = !o.bi; again(); }, 'mini', o.bi),
-          btn(o.sync ? 'Tempo sync' : 'Hz', function () { o.sync = !o.sync; again(); }, 'mini', o.sync),
-          btn(o.on ? 'On' : 'Off', function () { o.on = !o.on; again(); }, 'mini', o.on)),
-        h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Shape' }), shape), lfoWave(o), rate,
-        o.dests.map(function (d, k) {
-          var info = laneInfo(d.a), pl = PARAMS[d.a].layer, r2 = h('input', { type: 'range', min: 0, max: 100, id: 'lfoAmt' + i + '_' + k, value: Math.round(d.amt * 100) }), v2 = h('span', { class: 'val', text: Math.round(d.amt * 100) + '%' });
-          r2.addEventListener('input', function () { d.amt = r2.value / 100; v2.textContent = r2.value + '%'; push(); });
-          var row = h('label', { class: 'row' }, h('span', { class: 'lab', title: info.name, text: (pl === undefined ? '' : 'L' + (pl + 1) + ' ') + info.name }), r2, v2, btn('×', function (e) { e.preventDefault(); o.dests.splice(k, 1); again(); }, 'mini x'));
-          dblTap(row, function (pre) { d.amt = pre < 0.005 ? 0.25 : 0; r2.value = Math.round(d.amt * 100); v2.textContent = r2.value + '%'; push(); }, function () { return d.amt; });
-          return row;
-        }),
-        o.dests.length < 8 ? h('div', { class: 'row' }, add) : null));
+    MODSEC.forEach(function (ms, si) {
+      var pick = S.ui.modPick[si];
+      body.append(sec(ms[0]), h('div', { class: 'trio wrap modpick' }, Array.from({ length: ms[2] }, function (x, k) {
+        var i = ms[1] + k, o = S.lfos[i];
+        return btn(String(k + 1) + (o.on && o.dests.length ? ' •' : ''), function () { S.ui.modPick[si] = i; save(); buildInsp(); }, 'mini', i === pick);
+      })));
+      body.append(modCard(pick, groups));
     });
-    body.append(note('Each LFO moves its destinations around the value you set, by the percentage shown, without moving the slider itself. Polar pushes one way from the set value; Bipolar swings both sides of it. Tempo sync locks the cycle to the tempo and the timeline. Destinations are the same parameters as the timeline lanes.'));
+    body.append(note('Every source moves its destinations around the value you set, without moving the control itself; the amount can be negative to move the other way. Envelopes and breakpoints with Reset start again on every note you play (or every step of the arpeggiator). Long-press any control and choose Keyframes to add it to an LFO from there.'));
+  }
+  /* a slider for one setting of a modulation source (not a host parameter) */
+  function oslider(o, key, label, min, max, i, f, log) {
+    var push = function () { sendLfo(i); save(); };
+    var toN = function (v) { return log ? Math.log(Math.max(min, v) / min) / Math.log(max / min) : (v - min) / (max - min); }, fromN = function (n) { return log ? min * Math.pow(max / min, n) : min + (max - min) * n; };
+    var inp = h('input', { type: 'range', min: 0, max: 1000, step: 1, id: 'mod' + i + key, value: Math.round(toN(o[key]) * 1000) }), val = h('span', { class: 'val', text: f(o[key]) });
+    inp.addEventListener('input', function () { o[key] = fromN(inp.value / 1000); val.textContent = f(o[key]); push(); });
+    var row = h('label', { class: 'row' }, h('span', { class: 'lab', text: label }), inp, val);
+    dblTap(row, function () { o[key] = lfo0(i)[key]; inp.value = Math.round(toN(o[key]) * 1000); val.textContent = f(o[key]); push(); });
+    return row;
+  }
+  var SEC = function (v) { return v < 1 ? Math.round(v * 1000) + ' ms' : v.toFixed(2) + ' s'; }, PCT = function (v) { return Math.round(v * 100) + '%'; };
+  function modCard(i, groups) {
+    var o = S.lfos[i], k = MODK(i), push = function () { sendLfo(i); save(); }, again = function () { push(); buildInsp(); };
+    var tog = function (key, label) { return btn(label, function () { o[key] = !o[key]; again(); }, 'mini', !!o[key]); };
+    var sel = function (id, label, list, key, fn) { var g = h('select', { id: id + i, 'aria-label': label }, list.map(function (n, q) { return h('option', { value: q, selected: o[key] === q, text: n }); })); g.addEventListener('change', function () { o[key] = +g.value; if (fn) fn(); again(); }); return g; };
+    var out = [h('div', { class: 'row' }, h('b', { text: MOD_NAME(i) }), h('span', { class: 'grow' }), k !== 3 ? tog('bi', 'Bipolar') : null, k !== 3 ? tog('inv', 'Invert') : null, btn(o.on ? 'On' : 'Off', function () { o.on = !o.on; again(); }, 'mini', o.on))];
+    if (k === 0) {
+      out.push(h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Shape' }), sel('lfoShape', MOD_NAME(i) + ' shape', LFO_SHAPES, 'shape')), lfoWave(o));
+      out.push(h('div', { class: 'trio' }, tog('sync', 'Tempo sync'), tog('reset', 'Reset on note'), tog('env', 'Envelope')));
+      if (o.sync) { var dv = h('select', { id: 'lfoDiv' + i, 'aria-label': MOD_NAME(i) + ' length' }, LFO_DIV.map(function (d, q) { return h('option', { value: q, selected: o.div === q, text: d[0] }); })); dv.addEventListener('change', function () { o.div = +dv.value; push(); }); out.push(h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Length' }), dv)); }
+      else out.push(oslider(o, 'hz', 'Rate', 0.01, 30, i, function (v) { return v.toFixed(2) + ' Hz'; }, true), oslider(o, 'fine', 'Fine', -12, 12, i, function (v) { return v.toFixed(2) + ' st'; }), oslider(o, 'kt', 'Keytrack', 0, 1, i, PCT));
+      out.push(oslider(o, 'phase', o.shape === 15 ? 'Value' : 'Phase', 0, 1, i, PCT), oslider(o, 'gain', 'Gain', 0, 2, i, PCT), oslider(o, 'rgain', 'Random gain', 0, 1, i, PCT));
+      if (o.env) out.push(oslider(o, 'dly', 'Delay', 0, 8, i, SEC, false), oslider(o, 'att', 'Attack', 0, 8, i, SEC), oslider(o, 'dec', 'Decay', 0.002, 8, i, SEC, true), oslider(o, 'sus', 'Sustain', 0, 1, i, PCT), oslider(o, 'rel', 'Release', 0.002, 8, i, SEC, true));
+      out.push(oslider(o, 'hp', 'High-pass', 0, 20, i, function (v) { return v < 0.01 ? 'Off' : v.toFixed(2) + ' Hz'; }), oslider(o, 'lp', 'Low-pass', 0, 50, i, function (v) { return v < 0.01 ? 'Off' : v.toFixed(1) + ' Hz'; }));
+    } else if (k === 1) {
+      out.push(oslider(o, 'att', 'Attack', 0, 8, i, SEC), oslider(o, 'dec', 'Decay', 0.002, 8, i, SEC, true), oslider(o, 'sus', 'Sustain', 0, 1, i, PCT), oslider(o, 'rel', 'Release', 0.002, 8, i, SEC, true),
+        h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Curve' }), sel('envCurve', MOD_NAME(i) + ' curve', ['Linear', 'Log (fast)', 'Exp (slow)'], 'curve')), oslider(o, 'gain', 'Gain', 0, 2, i, PCT));
+    } else if (k === 2) {
+      out.push(bpEditor(o, i), h('div', { class: 'trio' }, tog('sync', 'Tempo sync'), tog('loop', 'Loop'), tog('reset', 'Reset on note')),
+        oslider(o, 'len', 'Length', 0.05, 64, i, function (v) { return o.sync ? (v < 10 ? v.toFixed(2) : Math.round(v)) + ' beats' : SEC(v); }, true), oslider(o, 'gain', 'Gain', 0, 2, i, PCT));
+    } else {
+      out.push(h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Source' }), sel('msrc', MOD_NAME(i) + ' source', MIDI_SRC, 'src')));
+      if (o.src === 5) { var cn = h('input', { type: 'number', id: 'msrcCC' + i, min: 0, max: 127, step: 1, value: o.cc, 'aria-label': 'CC number' }); cn.addEventListener('change', function () { o.cc = clamp(Math.round(+cn.value) || 0, 0, 127); cn.value = o.cc; push(); }); out.push(h('div', { class: 'row' }, h('span', { class: 'lab', text: 'CC number' }), cn)); }
+      out.push(oslider(o, 'smooth', 'Smooth', 0, 2, i, SEC), oslider(o, 'amp', 'Amp', -2, 2, i, function (v) { return v.toFixed(2); }), oslider(o, 'dc', 'DC', -1, 1, i, function (v) { return v.toFixed(2); }));
+    }
+    o.dests.forEach(function (d, q) {
+      var info = laneInfo(d.a), pl = PARAMS[d.a].layer, r2 = h('input', { type: 'range', min: -100, max: 100, id: 'lfoAmt' + i + '_' + q, value: Math.round(d.amt * 100) }), v2 = h('span', { class: 'val', text: Math.round(d.amt * 100) + '%' });
+      r2.addEventListener('input', function () { d.amt = r2.value / 100; v2.textContent = r2.value + '%'; push(); });
+      var row = h('label', { class: 'row' }, h('span', { class: 'lab', title: info.name, text: (pl === undefined ? '' : 'L' + (pl + 1) + ' ') + info.name }), r2, v2, btn('×', function (e) { e.preventDefault(); o.dests.splice(q, 1); again(); }, 'mini x'));
+      dblTap(row, function (pre) { d.amt = Math.abs(pre) < 0.005 ? 0.25 : 0; r2.value = Math.round(d.amt * 100); v2.textContent = r2.value + '%'; push(); }, function () { return d.amt; });
+      out.push(row);
+    });
+    if (o.dests.length < 8) {
+      var add = h('select', { id: 'lfoAdd' + i, 'aria-label': 'Add a destination to ' + MOD_NAME(i) }, h('option', { value: '', text: '+ Add destination' }), groups());
+      add.addEventListener('change', function () { if (add.value === '') return; var a = +add.value; if (!o.dests.some(function (d) { return d.a === a; })) o.dests.push({ a: a, amt: 0.25 }); o.on = true; again(); });
+      out.push(h('div', { class: 'row' }, add));
+    }
+    return h('div', { class: 'card lfo', id: 'modCard' + i }, out);
+  }
+  /* breakpoint editor: tap empty space to add a point, drag a point to move it, double-tap a point to remove it */
+  function bpEditor(o, i) {
+    var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), drag = -1, lastT = 0, lastK = -1;
+    svg.setAttribute('viewBox', '0 0 100 40'); svg.setAttribute('preserveAspectRatio', 'none'); svg.setAttribute('class', 'bped'); svg.setAttribute('role', 'application'); svg.setAttribute('aria-label', MOD_NAME(i) + ' points');
+    var push = function () { sendLfo(i); save(); };
+    var draw = function () {
+      var d = o.pts.map(function (pt, k) { return (k ? 'L' : 'M') + (pt[0] * 100).toFixed(2) + ' ' + (38 - pt[1] * 36).toFixed(2); }).join(' ');
+      svg.innerHTML = '<line x1="0" x2="100" y1="20" y2="20"/><path d="' + d + '"/>' + o.pts.map(function (pt) { return '<circle cx="' + (pt[0] * 100).toFixed(2) + '" cy="' + (38 - pt[1] * 36).toFixed(2) + '" r="1.6"/>'; }).join('');
+    };
+    var at = function (e) { var r = svg.getBoundingClientRect(); return [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((r.bottom - 2 * r.height / 40 - e.clientY) / (r.height * 36 / 40), 0, 1)]; };
+    var near = function (q, e) { var r = svg.getBoundingClientRect(), best = -1, bd = 1e9; o.pts.forEach(function (pt, k) { var dx = (pt[0] - q[0]) * r.width, dy = (pt[1] - q[1]) * r.height * 0.9, dd = dx * dx + dy * dy; if (dd < bd) { bd = dd; best = k; } }); return bd < 22 * 22 ? best : -1; };
+    svg.addEventListener('pointerdown', function (e) {
+      e.preventDefault(); var q = at(e), k = near(q, e), now = Date.now();
+      if (k >= 0 && k === lastK && now - lastT < 380 && o.pts.length > 2) { o.pts.splice(k, 1); lastK = -1; draw(); push(); return; }
+      lastT = now; lastK = k;
+      if (k < 0) { if (o.pts.length >= 16) return; o.pts.push(q); o.pts.sort(function (a, b) { return a[0] - b[0]; }); k = o.pts.indexOf(q); draw(); push(); }
+      drag = k; try { svg.setPointerCapture(e.pointerId); } catch (x) { /* fine */ }
+    });
+    svg.addEventListener('pointermove', function (e) {
+      if (drag < 0) return; var q = at(e), lo = drag > 0 ? o.pts[drag - 1][0] : 0, hi = drag < o.pts.length - 1 ? o.pts[drag + 1][0] : 1;
+      o.pts[drag] = [clamp(q[0], lo, hi), q[1]]; draw(); push();
+    });
+    ['pointerup', 'pointercancel'].forEach(function (n) { svg.addEventListener(n, function () { drag = -1; }); });
+    draw();
+    return svg;
   }
   function tabMod(body) {
     var b = LB(), L = S.layers[S.sel], k, any = false;
@@ -519,7 +577,7 @@
     pad.addEventListener('pointermove', function (e) { if (e.buttons || e.pointerType === 'touch') mv(e); });
     put();
     body.append(sec('X/Y pad', read), pad);
-    lfoUI(body);
+    var mb = h('div', { id: 'modBox' }); modUI(mb); body.append(mb);
     body.append(sec('MIDI controllers'));
     for (k in S.midi) (function (k) { if (!PARAMS[S.midi[k]]) return; any = true; body.append(h('div', { class: 'row' }, h('span', { class: 'mono', text: 'CC ' + k }), h('span', { class: 'grow', text: PARAMS[S.midi[k]].name }), btn('Remove', function () { delete S.midi[k]; save(); buildInsp(); }, 'mini'))); })(k);
     var cc = h('input', { type: 'number', id: 'midiCC', min: 0, max: 127, step: 1, value: 1, 'aria-label': 'Controller number (CC)' });
@@ -1303,7 +1361,8 @@
     ['Script library', ['Find, at the top of the library, matches script names, groups and descriptions, word by word: try camera, dance or sphere. Clear it with the x or Escape.', 'Script library in the code window holds ready-made effects: fades, strobes, motion, text and cinematic moves, mirrors and mandalas, cymatics, particles, physics, sidechain, crop circles, masks and interference, springs and spheres, and infinite shapes.', 'Masks and interference: Scanner reveal sweeps a band of lines that bends around a hidden shape. Force field, Mask window and Mask blinds hide or bend parts of any object. Interference and Moire scripts make patterns from waves and lines that cross.', 'Springs and spheres: Spiral ball is a sphere wound from one spiral that pulls apart into a coil spring, splits in two and can be woven double. Plasma sphere adds waves, twist and spikes. Pull apart, Slice apart and Spherize do the same kind of thing to any object.', 'Glyphs and lattices: Glyph cuts makes hard cuts between eight signs in time with the tempo. Lattice morph is a grid that bows into stars and diamonds, crumples and opens a hole. Fractal border grows square teeth on any polygon, from gears to fractal islands. Vesica eye blinks on the beat and Peanut pinches a ring in two. Polar wrap bends any flat object into a ring, Centre hole punches through it, Crumple crushes its outline in tempo steps and Sparkle scatters bright knots around it. The Glyphs object group and the Signal glyphs presets go with them.', 'Wave fields: Ridgelines draws a stack of wavy lines as a landscape seen from above, hiding each line where a nearer ridge rises in front of it. Its sixteen sliders follow the original closely: lines, two waves (vol, freq, run, shift, bow), fall, a wobble on the line spacing (yvol, yfreq, yphas) and hiders. Mountain ridges and Pulsar ridges use the same hidden-line idea, and Hide behind stacks copies of any object like sheets of card.', 'Figures and journeys: Cycling stick man pedals a bicycle with turning wheels and working knees. Karate stick man throws a punch and a high kick in time with the tempo. City flight flies you along a road between tall blocks that are built without end on both sides. Drive by, Chop, Crawl and Orbit and spin move any object: try them on the Sports car, Axe, Gecko and Satellite.', 'Infinite: shapes with no end that stream past for ever, such as Infinite sine wave, Infinite wave (sine, triangle, square, sawtooth), Infinite lines, grid floor, tunnel, spiral, helix, beads and zoom squares.', 'Object scripts change whatever the layer shows, so they work on text and 3D objects. Shape scripts draw their own picture. All-layers scripts take over all four layers, for example Planetary orbits.', 'Speed and amount: in the Mirrors and mandalas group, the main controls each come with a speed slider and an amount slider. Speed sets how fast the control moves by itself and amount how far it travels, as a percentage of its own value. With either at zero the control stays where you set it. Kaleidoscope has them for segments, reach and spin; Mandala maker for petals, rings, depth and spin; Mirror and Four-way mirror for gap; Echo tunnel for twist; Water reflection for ripple; Spirograph for wheel and pen position.', 'Scripts can set four things: pen = 0 lifts the beam for a point, fade sets the layer level, dotted = 1 draws points as dots, and copies draws the shape several times in one pass.']],
     ['Scope look', ['Analog CRT adds beam dimming, jitter, bloom, retrace lines and a vignette. Persistence, Glow and Thickness fine-tune it.', 'Full screen puts the scope on plain black behind the panels. Opacity fades every panel together, and the panels keep working at any setting. Hide all clears the screen; tap to bring the panels back.']],
     ['Presets', ['Find, at the top of the bank, narrows the list as you type: it matches preset names and their groups, word by word, and also your own presets. Clear it with the x or Escape.', 'Presets holds the DMT CYMATICS bank and your own. Saving stores every setting, script, script stack, envelope, effect, note, pin, text, imported shape and all timeline animation, including the tempo lane.', 'Init, at the top of the list, is the clean starting point. It puts every setting back to its starting value, stops playback, empties cached shapes, text and thumbnails, removes imported shapes from memory and restarts the sound engine. Your saved presets and MIDI map are kept.', 'Presets travel as files. Share on one of your presets, Share current sound or Share my bank opens the share sheet, so you can AirDrop it, send it by Messages or Mail, or save it in Files. Whoever receives it chooses Add from file.']],
-    ['LFOs', ['The Mod tab has four LFOs. Each one moves parameters back and forth by itself.', 'Shape: Sine, Triangle, Square, Sample & Hold (a new random step each cycle), Noise (smooth random drift), Ramp Up, Ramp Down, Exponential Up and Exponential Down. A small picture shows two cycles of the shape.', 'Polar / Bipolar: Polar moves one way, upward from the value you set. Bipolar swings equally above and below it.', 'Hz / Tempo sync: in Hz the rate runs free from 0.01 to 30 Hz. In Tempo sync the cycle length is locked to the tempo: 32, 16, 8, 4, 2 or 1 bars, and 1/2, 1/4, 1/8, 1/16, 1/32 and 1/64 notes, with dotted and triplet versions. Synced LFOs follow the timeline position and the tempo lane.', 'Destinations: choose + Add destination. The list holds the same parameters as the timeline lanes, for the global settings and all four layers: level, frequency, phase, position, rotation, scale, colour, envelope, every effect parameter and Auto speed, and script sliders. Each LFO can drive up to eight destinations, each with its own amount as a percentage of that control\'s full range.', 'The LFO adds to the value you set (and to any timeline automation) inside the sound engine, so the slider on screen stays where you put it. LFO settings are saved with the preset.']],
+    ['LFOs', ['The Mod tab has 8 LFOs. Tap a number to show that LFO; a dot means it is on and moving something. Each one moves parameters back and forth by itself.', 'Shape: Sine, Triangle, Square, Sample & Hold (a new random step each cycle), Smooth random, Ramp Up, Ramp Down, Exponential Up and Down, Noise, Random square, Random triangle and Random saw (a new height every cycle), Random peak (the top moves every cycle), Random ramps, and Manual, which holds the value of the Phase knob so the LFO works as a macro knob. A small picture shows two cycles.', 'Bipolar swings equally above and below the value you set; off, it moves one way, upward. Invert turns the shape upside down.', 'Rate: free from 0.01 to 30 Hz, with Fine (in semitones) and Keytrack, which raises the rate with higher notes. Tempo sync locks the cycle to the tempo instead: 32 bars down to 1/64 notes, with dotted and triplet lengths. Reset on note starts the cycle again on every note. Phase sets where the cycle starts.', 'Gain scales the whole LFO; Random gain gives every cycle a different height. Envelope fades the LFO in and out with the keys: Delay, Attack, Decay, Sustain and Release. High-pass and Low-pass smooth the result (Off at 0).', 'Destinations: choose + Add destination. The list holds the same parameters as the timeline lanes, for the global settings and all four layers. Each source drives up to eight destinations, each with its own amount from -100% to +100% of that control\'s range; a negative amount moves it the other way. Double-tap an amount to set it to 0.', 'Sources add to the value you set (and to any timeline automation) inside the sound engine, so the slider on screen stays where you put it. All their settings are saved with the preset.']],
+    ['Envelopes, breakpoints and MIDI sources', ['Under the LFOs in the Mod tab are 6 envelopes, 2 breakpoint envelopes and 9 MIDI sources. Each drives up to eight destinations, in the same way as an LFO.', 'Envelopes: Attack, Decay, Sustain and Release, with a Linear, Log (fast) or Exp (slow) curve. They play with the keys, on screen, from MIDI or from the arpeggiator: every note starts them again, and letting go of the keys releases them.', 'Breakpoints: draw your own shape. Tap the box to add a point (up to 16), drag a point to move it, double-tap a point to remove it. Length is in beats with Tempo sync, otherwise in seconds. Loop repeats the shape; with Loop off it plays once and holds the last point. Reset on note starts it again with every note.', 'MIDI sources turn a MIDI control into a modulation source: Pitch wheel, Mod wheel, Velocity, Channel pressure (aftertouch), Keytracking (the note played, centred on middle C) or any MIDI CC by number. Smooth glides between values, Amp scales the result (negative flips it) and DC adds a fixed offset.']],
     ['MIDI controllers', ['Any knob, fader or pedal that sends MIDI control change (CC) messages can drive any parameter. There are three ways to map one.', 'MIDI learn: long-press or right-click a control, choose MIDI learn, then move the knob.', 'Mod tab > MIDI controllers > Learn: choose the parameter in the list, press Learn, then move the knob.', 'Mod tab > MIDI controllers > Map: type the CC number, choose the parameter and press Map. This works without the hardware connected.', 'Mappings are listed in the Mod tab, where each can be removed. Starter map loads the set below, replacing any mapping that uses the same CC numbers. The MIDI map belongs to the app, not to a preset, so it stays the same when you change presets.', 'MIDI notes play the keyboard on any channel. In a host app such as AUM, MIDI comes from the host; in Vektur Sonic on its own, every connected MIDI device (USB, Bluetooth or network) is heard.', 'Program change: a MIDI program change message picks a step of the Program chain (program 1 = step 1), or, with no chain, a preset from the bank in the order of the Presets window.',
       function () { var o = []; Object.keys(MIDI_DEFAULT).forEach(function (c) { o.push('CC ' + c + ' ' + PARAMS[MIDI_DEFAULT[c]].name); }); return 'Starter map: ' + o.join(' · ') + '.'; },
       function () { return 'Destinations, global: ' + Object.keys(PARAMS).filter(function (a) { return PARAMS[a].layer === undefined; }).map(function (a) { return PARAMS[a].name; }).join(' · ') + '.'; },
@@ -1406,7 +1465,7 @@
       topics: ['Live code', 'Script library', 'Fractals, attractors, flight and objects', 'Spiral engine and Radar engine', 'Script pins', 'Script stack', 'Scripts from other scope tools'] },
     { id: 'time', title: 'Timeline, piano roll and automation', try: ['Tap Timeline to open it along the bottom, then Play.', 'Open the piano roll for layer 1 and draw a few notes: drag to draw, double-tap a note to delete it.', 'Add a lane, pick a setting such as Rotate Y, and draw how it changes over the bars.', 'Set a loop round the bars you are working on.'],
       show: [['Timeline', function () { S.ui.timeline = true; save(); refreshAll(); }], ['Piano roll', function () { S.ui.timeline = true; save(); refreshAll(); openRoll(S.sel); }]],
-      topics: ['Piano roll', 'Automation', 'Timeline length and zoom', 'Looping a section', 'Keyframes and LFOs', 'LFOs', 'Audio track', 'Program chain'] },
+      topics: ['Piano roll', 'Automation', 'Timeline length and zoom', 'Looping a section', 'Keyframes and LFOs', 'LFOs', 'Envelopes, breakpoints and MIDI sources', 'Audio track', 'Program chain'] },
     { id: 'input', title: 'Input and Audio react', intro: [['Pictures from incoming sound', 'Vektur Sonic can draw sound that comes into it (Vektur Sonic FX in a host, the microphone, or Vektur Vortex) or keep its own shapes and make them move with that sound. Input chooses the first; Audio react the second. Both are in Controls > Global.']],
       try: ['In a host, load Vektur Sonic FX after a sound source.', 'For the sound itself as a picture: Global > Input on Auto, or XY shape (with depth) for scope art.', 'To keep your shapes: Input on Off, Audio react on, Pulse on Layer 1 with Low.', 'Add a Route: High to layer 1 Rotate Z, so hi-hats twist the shape.'],
       show: [['Global settings', goTab('global')]],

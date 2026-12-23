@@ -211,22 +211,38 @@
     for (a in PARAMS) p[a] = PARAMS[a].def;
     p[307] = 20; p[308] = -34; p[320] = 3; p[322] = 0.56; p[323] = 0.5;
     return {
-      v: 2, params: p, custom: {}, lanes: [], midi: {}, user: [], chain: { loop: true, withPlay: false, steps: [] }, preset: '', loop: { on: false, a: 0, b: 4 }, bars: 16, lfos: [lfo0(), lfo0(), lfo0(), lfo0()], sel: 0, view: 'quad', tab: 'layer', rate: 48000,
+      v: 2, params: p, custom: {}, lanes: [], midi: {}, user: [], chain: { loop: true, withPlay: false, steps: [] }, preset: '', loop: { on: false, a: 0, b: 4 }, bars: 16, lfos: modList(), sel: 0, view: 'quad', tab: 'layer', rate: 48000,
       layers: [{ shape: 'Lissajous 3:2' }, { shape: 'Rose' }, { shape: 'Cube' }, { shape: 'Spiral' }].map(function (L) { L.script = SCRIPT0; L.sliders = []; L.mod = false; L.notes = []; L.pins = []; L.stack = []; L.stackMode = 'par'; L.stackBeats = 4; L.adds = []; L.grid = ['', '', '', '', '', '', '', '']; L.text = { str: 'VEKTUR SONIC', font: 'Vector', depth: 0 }; return L; }),
       ui: { theme: 'phosphor', code: false, controls: true, timeline: true, keys: false, fs: false, hide: false, opacity: 60, link: true, monitor: true, tlFull: false, draw: true, tlZoom: 1, saver: false, awake: false }
     };
   }
   function cleanVals(v) { var o = {}, k; if (v && typeof v === 'object') for (k in v) if (typeof v[k] === 'number' && isFinite(v[k])) o[k] = v[k]; return o; }
-  var LFO_SHAPES = ['Sine', 'Triangle', 'Square', 'Sample & Hold', 'Noise', 'Ramp Up', 'Ramp Down', 'Exponential Up', 'Exponential Down'];
+  var LFO_SHAPES = ['Sine', 'Triangle', 'Square', 'Sample & Hold', 'Smooth random', 'Ramp Up', 'Ramp Down', 'Exponential Up', 'Exponential Down', 'Noise', 'Random square', 'Random triangle', 'Random saw', 'Random peak', 'Random ramps', 'Manual (Phase knob)'];
+  /* modulation sources, in one list: 0-7 LFOs, 8-13 envelopes, 14-15 breakpoint envelopes, 16-24 MIDI sources */
+  var NMOD = 25, MODK = function (i) { return i < 8 ? 0 : i < 14 ? 1 : i < 16 ? 2 : 3; };
+  var MOD_NAME = function (i) { var k = MODK(i); return k === 0 ? 'LFO ' + (i + 1) : k === 1 ? 'Envelope ' + (i - 7) : k === 2 ? 'Breakpoint ' + (i - 13) : 'MIDI source ' + (i - 15); };
+  var MIDI_SRC = ['Pitch wheel', 'Mod wheel', 'Velocity', 'Channel pressure', 'Keytracking', 'MIDI CC'];
   /* tempo-synced LFO lengths: [label, beats] */
   var LFO_DIV = [['32 bars', 128], ['16 bars', 64], ['8 bars', 32], ['4 bars', 16], ['2 bars', 8], ['1 bar', 4], ['1/2 dotted', 3], ['1/2', 2], ['1/2 triplet', 4 / 3], ['1/4 dotted', 1.5], ['1/4', 1], ['1/4 triplet', 2 / 3], ['1/8 dotted', 0.75], ['1/8', 0.5], ['1/8 triplet', 1 / 3], ['1/16 dotted', 0.375], ['1/16', 0.25], ['1/16 triplet', 1 / 6], ['1/32', 0.125], ['1/32 triplet', 1 / 12], ['1/64', 0.0625]];
-  function lfo0() { return { on: false, shape: 0, bi: true, sync: false, hz: 1, div: 5, dests: [] }; }
-  function cleanLfo(q) {
-    var o = lfo0(); if (!q || typeof q !== 'object') return o;
-    o.on = !!q.on; o.shape = clamp(Math.round(+q.shape) || 0, 0, 8); o.bi = q.bi !== false; o.sync = !!q.sync; o.hz = clamp(+q.hz || 1, 0.01, 30); o.div = clamp(Math.round(+q.div) || 0, 0, LFO_DIV.length - 1);
-    if (Array.isArray(q.dests)) o.dests = q.dests.filter(function (d) { return d && PARAMS[d.a]; }).slice(0, 8).map(function (d) { return { a: +d.a, amt: clamp(+d.amt || 0, 0, 1) }; });
+  function lfo0(i) {
+    var k = MODK(i || 0);
+    return { on: false, shape: 0, bi: k === 0, inv: false, sync: k === 2, hz: 1, div: 5, phase: 0, fine: 0, kt: 0, gain: 1, rgain: 0, reset: k === 2, env: false, dly: 0, att: k === 1 ? 0.05 : 0.5, dec: 0.3, sus: k === 1 ? 0.7 : 1, rel: 0.4,
+      curve: 0, hp: 0, lp: 0, len: k === 2 ? 4 : 1, loop: true, pts: [[0, 0], [0.25, 1], [1, 0]], src: Math.max(0, i - 16 > 5 ? 5 : i - 16), cc: i - 16 > 5 ? [74, 71, 11][i - 22] || 1 : 1, smooth: 0.02, amp: 1, dc: 0, dests: [] };
+  }
+  function cleanLfo(q, i) {
+    var o = lfo0(i); if (!q || typeof q !== 'object') return o;
+    var num = function (v, d, a, b) { v = +v; return isFinite(v) ? clamp(v, a, b) : d; };
+    o.on = !!q.on; o.shape = clamp(Math.round(+q.shape) || 0, 0, LFO_SHAPES.length - 1); o.bi = q.bi === undefined ? o.bi : !!q.bi; o.inv = !!q.inv; o.sync = q.sync === undefined ? o.sync : !!q.sync;
+    o.hz = clamp(+q.hz || 1, 0.01, 30); o.div = clamp(Math.round(+q.div) || 0, 0, LFO_DIV.length - 1); o.phase = num(q.phase, 0, 0, 1); o.fine = num(q.fine, 0, -12, 12); o.kt = num(q.kt, 0, 0, 1);
+    o.gain = num(q.gain, 1, 0, 2); o.rgain = num(q.rgain, 0, 0, 1); o.reset = q.reset === undefined ? o.reset : !!q.reset; o.env = !!q.env;
+    o.dly = num(q.dly, o.dly, 0, 8); o.att = num(q.att, o.att, 0, 8); o.dec = num(q.dec, o.dec, 0.002, 8); o.sus = num(q.sus, o.sus, 0, 1); o.rel = num(q.rel, o.rel, 0.002, 8); o.curve = clamp(Math.round(+q.curve) || 0, 0, 2);
+    o.hp = num(q.hp, 0, 0, 20); o.lp = num(q.lp, 0, 0, 50); o.len = num(q.len, o.len, 0.05, 64); o.loop = q.loop === undefined ? true : !!q.loop;
+    if (Array.isArray(q.pts)) { var pts = q.pts.filter(function (pt) { return Array.isArray(pt) && isFinite(+pt[0]) && isFinite(+pt[1]); }).slice(0, 16).map(function (pt) { return [clamp(+pt[0], 0, 1), clamp(+pt[1], 0, 1)]; }); if (pts.length >= 2) o.pts = pts.sort(function (a, b) { return a[0] - b[0]; }); }
+    o.src = clamp(Math.round(+q.src) || 0, 0, 5); o.cc = clamp(Math.round(+q.cc) || 0, 0, 127); if (q.cc === undefined) o.cc = lfo0(i).cc; o.smooth = num(q.smooth, o.smooth, 0, 2); o.amp = num(q.amp, 1, -2, 2); o.dc = num(q.dc, 0, -1, 1);
+    if (Array.isArray(q.dests)) o.dests = q.dests.filter(function (d) { return d && PARAMS[d.a]; }).slice(0, 8).map(function (d) { return { a: +d.a, amt: clamp(+d.amt || 0, -1, 1) }; });
     return o;
   }
+  function modList() { var o = []; for (var i = 0; i < NMOD; i++) o.push(lfo0(i)); return o; }
   var S = defaults(), KEY = 'vectasonic.v2';
   function applyState(o) {
     var d = defaults(), a;
@@ -239,7 +255,7 @@
     if (Array.isArray(o.lanes)) d.lanes = o.lanes.filter(function (ln) { return ln && PARAMS[ln.a] && Array.isArray(ln.keys); });
     if (o.midi && typeof o.midi === 'object') d.midi = o.midi;
     if (o.chain && typeof o.chain === 'object') d.chain = { loop: o.chain.loop !== false, withPlay: !!o.chain.withPlay, steps: (Array.isArray(o.chain.steps) ? o.chain.steps : []).filter(function (q) { return q && typeof q.name === 'string' && /^(preset|user|script)$/.test(q.kind); }).slice(0, 64).map(function (q) { return { kind: q.kind, name: q.name.slice(0, 80), layer: clamp(Math.round(+q.layer) || 0, 0, 3), bars: [1, 2, 4, 8, 16, 32].indexOf(+q.bars) >= 0 ? +q.bars : 4 }; }) };
-    if (Array.isArray(o.lfos)) d.lfos = [0, 1, 2, 3].map(function (i) { return cleanLfo(o.lfos[i]); });
+    if (Array.isArray(o.lfos)) d.lfos = modList().map(function (x, i) { return cleanLfo(o.lfos[i], i); });
     if (Array.isArray(o.user)) d.user = o.user.filter(function (u) { return u && typeof u.name === 'string' && u.data; });
     if (typeof o.preset === 'string') d.preset = o.preset;
     if (o.loop && isFinite(o.loop.a) && isFinite(o.loop.b)) { var la = clamp(Math.round(o.loop.a), 0, d.bars - 1), lb = clamp(Math.round(o.loop.b), la + 1, d.bars); d.loop = { on: !!o.loop.on, a: la, b: lb }; }
@@ -440,7 +456,8 @@
   function sendStack(l) { var L = S.layers[l]; send({ t: 'stack', l: l, mode: L.stackMode, beats: L.stackBeats, items: L.stack.map(function (q) { return { src: q.code, vals: q.vals || {} }; }) }); }
   function sendLfo(i) {
     var o = S.lfos[i];
-    send({ t: 'lfo', i: i, on: o.on, shape: o.shape, bi: o.bi, sync: o.sync, hz: o.hz, beats: LFO_DIV[o.div][1],
+    send({ t: 'lfo', i: i, on: o.on, shape: o.shape, bi: o.bi, sync: o.sync, hz: o.hz, beats: LFO_DIV[o.div][1], inv: o.inv, reset: o.reset, phase: o.phase, fine: o.fine, kt: o.kt, gain: o.gain, rgain: o.rgain,
+      env: o.env, dly: o.dly, att: o.att, dec: o.dec, sus: o.sus, rel: o.rel, curve: o.curve, hp: o.hp, lp: o.lp, len: o.len, loop: o.loop, pts: o.pts, src: o.src, cc: o.cc, smooth: o.smooth, amp: o.amp, dc: o.dc,
       dests: o.dests.map(function (d) { var p = PARAMS[d.a]; return { a: d.a, amt: d.amt, min: p.min, max: p.max, log: p.log ? 1 : 0, pow: p.pow || 0, disc: p.disc || p.dec === 0 ? 1 : 0 }; }).filter(function (d) { return !PARAMS[d.a].bool; }) });
   }
   /* the timeline plays inside the engine: send it the lanes, notes, loop and length, and each layer's script pins */
@@ -462,7 +479,7 @@
     var buf = new Float32Array(NP), a;
     for (a in S.params) buf[a] = S.params[a];
     send({ t: 'all', buf: buf });
-    for (var i = 0; i < 4; i++) sendLfo(i);
+    for (var i = 0; i < NMOD; i++) sendLfo(i);
     send({ t: 'cam', src: camSource() });
     for (var l = 0; l < NL; l++) {
       sendAdds(l); sendGrid(l);

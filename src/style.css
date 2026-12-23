@@ -306,3 +306,10 @@ html[data-theme="synthwave"] { --bg: #0D0812; --panel-rgb: 23, 14, 30; --line: #
 .wheel { position: relative; width: 34px; min-height: 90px; border-radius: 8px; border: 1px solid var(--acc); background: linear-gradient(180deg, rgba(255,255,255,0.06), rgba(0,0,0,0.4)); touch-action: none; }
 .wheel-cap { position: absolute; left: 3px; right: 3px; height: 14px; margin-bottom: -7px; border-radius: 4px; background: var(--acc); box-shadow: 0 0 8px var(--acc); }
 .wheel-lab { position: absolute; left: 0; right: 0; bottom: -2px; transform: translateY(100%); text-align: center; font-size: 10px; opacity: 0.8; }
+
+/* Mod tab: source pickers and the breakpoint editor */
+.modpick button { min-width: 38px; }
+.bped { width: 100%; height: 96px; margin: 4px 0; border: 1px solid var(--line-soft); border-radius: 4px; touch-action: none; display: block; }
+.bped path { fill: none; stroke: var(--acc); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
+.bped line { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.bped circle { fill: var(--acc); }

@@ -438,6 +438,23 @@ function VSEngineFactory() {
   const LOOPN = [0, 1, 2, 4, 8, 16, 32];
   /* knight moves, and an integer hash that gives the same numbers in the C++ engine */
   const KF = [1, 2, 2, 1, -1, -2, -2, -1], KR = [2, 1, -1, -2, -2, -1, 1, 2];
+  const NMOD = 25;
+  function modNew(i) {
+    return { id: i, kind: i < 8 ? 0 : i < 14 ? 1 : i < 16 ? 2 : 3, on: 0, shape: 0, bi: 1, inv: 0, sync: 0, reset: 0, hz: 1, beats: 4, phase0: 0, fine: 0, kt: 0, gain: 1, rgain: 0,
+      env: 0, dly: 0, att: 0.01, dec: 0.3, sus: 1, rel: 0.3, curve: 0, hp: 0, lp: 0, len: 4, loop: 1, np: 0, px: new Float64Array(16), py: new Float64Array(16),
+      src: 0, ccn: 1, smooth: 0, amp: 1, dc: 0,
+      ph: 0, cyc: -1, sc: -1e300, a: 0, b: 0, out: 0, lt: 0, rb: 0, nk: 0, e: 0, est: 4, et: 0, pos: 0, y: 0, f1: 0, f2: 0, dests: [] };
+  }
+  function modSet(o, m) {
+    const num = (v, d) => (typeof v === 'number' && isFinite(v) ? v : d);
+    o.on = m.on ? 1 : 0; o.shape = m.shape | 0; o.bi = m.bi === undefined ? (o.kind === 0 ? 1 : 0) : m.bi ? 1 : 0; o.inv = m.inv ? 1 : 0; o.sync = m.sync ? 1 : 0; o.reset = m.reset ? 1 : 0;
+    o.hz = num(m.hz, 1) || 1; o.beats = Math.max(0.01, num(m.beats, 4) || 4); o.phase0 = num(m.phase, 0); o.fine = num(m.fine, 0); o.kt = num(m.kt, 0); o.gain = num(m.gain, 1); o.rgain = num(m.rgain, 0);
+    o.env = m.env ? 1 : 0; o.dly = Math.max(0, num(m.dly, 0)); o.att = num(m.att, 0.01); o.dec = num(m.dec, 0.3); o.sus = num(m.sus, 1); o.rel = num(m.rel, 0.3); o.curve = num(m.curve, 0) | 0;
+    o.hp = Math.max(0, num(m.hp, 0)); o.lp = Math.max(0, num(m.lp, 0)); o.len = Math.max(0.01, num(m.len, 4)); o.loop = m.loop === undefined ? 1 : m.loop ? 1 : 0;
+    const pts = Array.isArray(m.pts) ? m.pts.slice(0, 16) : []; o.np = pts.length; for (let k = 0; k < o.np; k++) { o.px[k] = num(pts[k][0], 0); o.py[k] = num(pts[k][1], 0); }
+    o.src = num(m.src, 0) | 0; o.ccn = Math.max(0, Math.min(127, num(m.cc, 1) | 0)); o.smooth = Math.max(0, num(m.smooth, 0)); o.amp = num(m.amp, 1); o.dc = num(m.dc, 0);
+    o.dests = (m.dests || []).slice(0, 8);
+  }
   /* soft clip: a smooth curve that reaches exactly 1 at 3 */
   function sclip(x) { return x <= -3 ? -1 : x >= 3 ? 1 : x * (27 + x * x) / (27 + 9 * x * x); }
   function ihash(n) { let h = (n | 0) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0; h = (h ^ (h >>> 16)) >>> 0; return h / 4294967296; }
@@ -450,7 +467,9 @@ function VSEngineFactory() {
       this.sr = sr;
       this.P = new Float32Array(NP); this.T = new Float32Array(NP); this.Q = new Float32Array(NP);
       /* four LFOs: each adds to its destinations on top of the set (and automated) value */
-      this.lfo = []; for (let i = 0; i < 4; i++) this.lfo.push({ on: 0, shape: 0, bi: 1, sync: 0, hz: 1, beats: 4, ph: 0, cyc: -1, a: 0, b: 0, out: 0, dests: [] });
+      /* modulation sources: 0-7 LFOs, 8-13 envelopes (ADSR), 14-15 breakpoint envelopes, 16-24 MIDI sources */
+      this.lfo = []; for (let i = 0; i < NMOD; i++) this.lfo.push(modNew(i));
+      this.ntrig = 0; this.press = 0; this.cc = new Float64Array(128);
       this.L = [];
       for (let i = 0; i < NL; i++) this.L.push({
         tab: new Float32Array(MAXN * 4), base: new Float32Array(MAXN * 4), bn: 0, n: 0, ph: 0, cyc: 0, spin: [0, 0, 0], m: new Float32Array(9), cs: null, rg: 0, dots: 0, fade: 1, fadeT: 1, pin: false, pv: {}, errSent: false, input: false,
@@ -507,7 +526,9 @@ function VSEngineFactory() {
       switch (m.t) {
         case 'p': this.T[m.a] = m.v; if (m.i) { this.Q[m.a] = m.v; this.P[m.a] = m.v; } break;
         case 'all': this.T.set(m.buf); this.P.set(m.buf); this.Q.set(m.buf); break;
-        case 'lfo': { const o = this.lfo[m.i]; if (!o) break; o.on = m.on ? 1 : 0; o.shape = m.shape | 0; o.bi = m.bi ? 1 : 0; o.sync = m.sync ? 1 : 0; o.hz = +m.hz || 1; o.beats = Math.max(0.01, +m.beats || 4); o.dests = (m.dests || []).slice(0, 8); break; }
+        case 'lfo': { const o = this.lfo[m.i]; if (!o) break; modSet(o, m); break; }
+        case 'cc': if (m.n >= 0 && m.n < 128) this.cc[m.n | 0] = +m.v || 0; break;
+        case 'press': this.press = +m.v || 0; break;
         case 'tab': L.input = false; L.base.set(m.buf.subarray(0, m.n * 4)); L.bn = m.n; L.tab.set(m.buf.subarray(0, m.n * 4)); L.n = m.n; L.rg = 0; break;
         case 'xshape': { const k = m.k | 0, n = Math.max(0, Math.min(MAXN, m.n | 0)); if (k < 0 || k > 3) break; if (!n) L.an[k] = 0; else { if (!L.at[k]) L.at[k] = new Float32Array(MAXN * 4); L.at[k].set(m.buf.subarray(0, n * 4)); L.an[k] = n; } L.rg = 0; break; }
         case 'cam':
@@ -1132,6 +1153,92 @@ function VSEngineFactory() {
         else if (tg <= 39) { const fs = (tg - 8) >> 2, pi = (tg - 8) & 3, a = pi < 3 ? b + 20 + fs * 5 + 2 + pi : b + 89 + fs; P[a] += v; clampP(a, 0, 1); }
       }
     }
+    /* One modulation source per block. LFO: shape, rate (free in Hz or in beats), Fine (semitones), Keytrack, start
+       Phase, Reset on each note, Gain, Random gain per cycle, Invert, its own delay/attack/decay/sustain/release
+       envelope and high- and low-pass smoothing. Envelope: attack/decay/sustain/release with a curve, played by the
+       keys (or the arpeggiator). Breakpoint: a drawn line through up to 16 points over Length beats or seconds, looped
+       or once per note. MIDI source: pitch wheel, mod wheel, velocity, channel pressure, keytracking or any CC, with
+       Smooth, Amp and DC. Each drives up to 8 parameters; the amount can be negative. */
+    runMod(q, dt) {
+      if (!q.on || !q.dests.length) return;
+      const P = this.P, gate = P[501] >= 0.5 ? this.arpGate : this.held > 0 ? 1 : 0;
+      let trig = false; if (q.lt !== this.ntrig) { q.lt = this.ntrig; trig = true; }
+      let v = 0;
+      if (q.kind === 0) {
+        if (trig && q.reset) { q.ph = 0; q.cyc++; q.rb = this.beat; }
+        let ph, cyc;
+        if (q.sync) { const x = (this.beat - (q.reset ? q.rb : 0)) / q.beats; cyc = Math.floor(x); ph = x - cyc; }
+        else {
+          const hz = q.hz * Math.pow(2, q.fine / 12 + q.kt * (this.gn - 60) / 12);
+          q.ph += hz * dt; if (q.ph >= 1) { q.cyc += Math.floor(q.ph); q.ph -= Math.floor(q.ph); } ph = q.ph; cyc = q.cyc;
+        }
+        if (q.phase0 !== 0) { ph += q.phase0; ph -= Math.floor(ph); }
+        let u;
+        const r = ihash(cyc * 7 + q.id * 1009 + 3);
+        switch (q.shape) {
+          case 0: u = 0.5 + 0.5 * Math.sin(TAU * ph); break;
+          case 1: u = 1 - Math.abs(2 * ph - 1); break;
+          case 2: u = ph < 0.5 ? 1 : 0; break;
+          case 3: if (cyc !== q.sc) { q.sc = cyc; q.a = Math.random(); } u = q.a; break;
+          case 4: { const w = ph * 8, qi = Math.floor(w) + cyc * 8; if (qi !== q.sc) { q.sc = qi; q.a = q.b; q.b = Math.random(); } const f = w - Math.floor(w); u = q.a + (q.b - q.a) * f * f * (3 - 2 * f); break; }
+          case 5: u = ph; break;
+          case 6: u = 1 - ph; break;
+          case 7: u = (Math.exp(4 * ph) - 1) / 53.598; break;
+          case 8: u = (Math.exp(4 * (1 - ph)) - 1) / 53.598; break;
+          case 9: q.nk++; u = ihash(q.nk * 7919 + q.id * 131 + 17); break;
+          case 10: u = 0.5 + (ph < 0.5 ? 0.5 : -0.5) * r; break;
+          case 11: u = 0.5 + (0.5 - Math.abs(2 * ph - 1)) * r; break;
+          case 12: u = 0.5 + (ph - 0.5) * r; break;
+          case 13: { const pk = 0.1 + 0.8 * r; u = ph < pk ? ph / pk : (1 - ph) / (1 - pk); break; }
+          case 14: { const k = Math.floor(ph * 2) + cyc * 2, a = ihash(k * 5 + q.id * 77 + 9), b = ihash((k + 1) * 5 + q.id * 77 + 9), f = ph * 2 - Math.floor(ph * 2); u = a + (b - a) * f; break; }
+          default: u = q.phase0;
+        }
+        v = q.bi ? (q.inv ? 1 - u * 2 : u * 2 - 1) : (q.inv ? 1 - u : u);
+        if (q.rgain > 0) v *= 1 - q.rgain * ihash(cyc * 13 + q.id * 7 + 11);
+        if (q.env) v *= this.envStep(q, gate, trig, dt, q.dly);
+      } else if (q.kind === 1) {
+        const e = this.envStep(q, gate, trig, dt, 0);
+        v = q.curve === 1 ? Math.sqrt(e) : q.curve === 2 ? e * e : e;
+        if (q.inv) v = 1 - v;
+        if (q.bi) v = v * 2 - 1;
+      } else if (q.kind === 2) {
+        if (trig && q.reset) q.pos = 0;
+        q.pos += dt * (q.sync ? P[1] / 60 : 1) / q.len;
+        if (q.loop) q.pos -= Math.floor(q.pos); else if (q.pos > 1) q.pos = 1;
+        const x = q.pos, n = q.np, X = q.px, Y = q.py;
+        if (!n) v = 0; else if (x <= X[0]) v = Y[0]; else if (x >= X[n - 1]) v = Y[n - 1];
+        else { let k = 1; while (k < n - 1 && X[k] < x) k++; const d = X[k] - X[k - 1]; v = d > 0 ? Y[k - 1] + (Y[k] - Y[k - 1]) * (x - X[k - 1]) / d : Y[k]; }
+        if (q.inv) v = 1 - v;
+        if (q.bi) v = v * 2 - 1;
+      } else {
+        const x = q.src === 0 ? P[28] : q.src === 1 ? P[500] : q.src === 2 ? this.vel : q.src === 3 ? this.press : q.src === 4 ? (this.gn - 60) / 60 : this.cc[q.ccn];
+        if (q.smooth <= 0.0005) q.y = x; else q.y += (x - q.y) * (1 - Math.exp(-dt / q.smooth));
+        v = q.dc + q.amp * q.y;
+      }
+      v *= q.gain;
+      if (q.lp > 0) { q.f1 += (v - q.f1) * (1 - Math.exp(-TAU * q.lp * dt)); v = q.f1; }
+      if (q.hp > 0) { q.f2 += (v - q.f2) * (1 - Math.exp(-TAU * q.hp * dt)); v -= q.f2; }
+      q.out = v;
+      for (let j = 0; j < q.dests.length; j++) {
+        const d = q.dests[j], a = d.a, span = d.max - d.min; if (!(span > 0)) continue;
+        let n = d.log ? Math.log(Math.max(d.min, P[a]) / d.min) / Math.log(d.max / d.min) : d.pow ? Math.pow(Math.max(0, (P[a] - d.min) / span), 1 / d.pow) : (P[a] - d.min) / span;
+        n += v * d.amt; n = n < 0 ? 0 : n > 1 ? 1 : n;
+        let w = d.log ? d.min * Math.pow(d.max / d.min, n) : d.min + span * (d.pow ? Math.pow(n, d.pow) : n);
+        if (d.disc) w = Math.round(w);
+        P[a] = w;
+      }
+    }
+    /* delay, attack (straight line), decay and release (curving toward their targets), per block */
+    envStep(q, gate, trig, dt, dly) {
+      if (trig) { q.est = 0; q.et = 0; }
+      if (!gate) { if (q.est < 4) q.est = 4; q.e += (0 - q.e) * (1 - Math.exp(-4 * dt / Math.max(0.002, q.rel))); return q.e; }
+      if (q.est >= 4) { q.est = 0; q.et = 0; }
+      q.et += dt;
+      if (q.est === 0) { if (q.et >= dly) { q.est = 1; } else return q.e; }
+      if (q.est === 1) { q.e += dt / Math.max(0.0005, q.att); if (q.e >= 1) { q.e = 1; q.est = 2; } return q.e; }
+      q.e += (q.sus - q.e) * (1 - Math.exp(-4 * dt / Math.max(0.002, q.dec)));
+      return q.e;
+    }
     noteOn(nn, vel) {
       const P = this.P, arp = P[501] >= 0.5, was = this.phys.length;
       this.vel = vel === undefined ? 1 : vel < 0 ? 0 : vel > 1 ? 1 : vel;
@@ -1144,6 +1251,7 @@ function VSEngineFactory() {
       if (arp) return;
       this.note = nn;
       if (P[518] >= 0.5 && was > 0) return;
+      this.ntrig++;
       for (let i = 0; i < NL; i++) if (!this.L[i].seq) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; }
     }
     noteOff(nn) {
@@ -1181,7 +1289,7 @@ function VSEngineFactory() {
       const id = k * 4 + sub;
       if (id !== this.arpStep) {
         this.arpStep = id;
-        if (!rest) { this.note = nn; if (P[512] >= 0.5 || sub === 0) for (let i = 0; i < NL; i++) if (!this.L[i].seq) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; } }
+        if (!rest) { this.note = nn; if (P[512] >= 0.5 || sub === 0) { this.ntrig++; for (let i = 0; i < NL; i++) if (!this.L[i].seq) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; } } }
       }
       this.arpGate = !rest && inG ? 1 : 0;
     }
@@ -1205,32 +1313,7 @@ function VSEngineFactory() {
       if (P[513] <= 0.0005 || this.glj) { this.gn = this.note; this.glj = false; }
       else this.gn += (this.note - this.gn) * (1 - Math.exp(-n / (this.sr * P[513])));
       this.ecv = Math.round(P[520]);
-      for (let i = 0; i < 4; i++) {
-        const o = this.lfo[i]; if (!o.on || !o.dests.length) continue;
-        let ph, cyc;
-        if (o.sync) { const x = this.beat / o.beats; cyc = Math.floor(x); ph = x - cyc; } else { o.ph += o.hz * dt; if (o.ph >= 1) { o.cyc += Math.floor(o.ph); o.ph -= Math.floor(o.ph); } ph = o.ph; cyc = o.cyc; }
-        let u;
-        switch (o.shape) {
-          case 0: u = 0.5 + 0.5 * Math.sin(TAU * ph); break;
-          case 1: u = 1 - Math.abs(2 * ph - 1); break;
-          case 2: u = ph < 0.5 ? 1 : 0; break;
-          case 3: if (cyc !== o.sc) { o.sc = cyc; o.a = Math.random(); } u = o.a; break;
-          case 4: { const q = ph * 8, qi = Math.floor(q) + cyc * 8; if (qi !== o.sc) { o.sc = qi; o.a = o.b; o.b = Math.random(); } const f = q - Math.floor(q); u = o.a + (o.b - o.a) * f * f * (3 - 2 * f); break; }
-          case 5: u = ph; break;
-          case 6: u = 1 - ph; break;
-          case 7: u = (Math.exp(4 * ph) - 1) / 53.598; break;
-          default: u = (Math.exp(4 * (1 - ph)) - 1) / 53.598;
-        }
-        const v = o.bi ? u * 2 - 1 : u; o.out = v;
-        for (let j = 0; j < o.dests.length; j++) {
-          const d = o.dests[j], a = d.a, span = d.max - d.min; if (!(span > 0)) continue;
-          let n = d.log ? Math.log(Math.max(d.min, P[a]) / d.min) / Math.log(d.max / d.min) : d.pow ? Math.pow(Math.max(0, (P[a] - d.min) / span), 1 / d.pow) : (P[a] - d.min) / span;
-          n += v * d.amt; n = n < 0 ? 0 : n > 1 ? 1 : n;
-          let w = d.log ? d.min * Math.pow(d.max / d.min, n) : d.min + span * (d.pow ? Math.pow(n, d.pow) : n);
-          if (d.disc) w = Math.round(w);
-          P[a] = w;
-        }
-      }
+      for (let i = 0; i < NMOD; i++) this.runMod(this.lfo[i], dt);
       this.react(n, iL, iR);
       const master = P[0];
       let anySolo = false;

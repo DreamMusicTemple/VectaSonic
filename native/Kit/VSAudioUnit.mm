@@ -105,6 +105,7 @@ struct Kernel : vs::Host {
         else if (st == 0xB0 && len > 2) {
             if (d[1] == 123 || d[1] == 120) engine->allNotesOff();
             if (d[1] == 1) hostParam(500, d[2] / 127.0f);   // mod wheel: global 500, from 0 to 1
+            engine->setCC(d[1], d[2] / 127.0);           // every CC is also a MIDI source for the Mod tab
             const uint32_t w = ccW.load(std::memory_order_relaxed);
             ccQueue[w & 63].store(0x80000000u | ((uint32_t)d[1] << 8) | d[2], std::memory_order_release);
             ccW.store(w + 1, std::memory_order_release);
@@ -113,6 +114,8 @@ struct Kernel : vs::Host {
             const int v = ((int)(d[2] & 127) << 7 | (d[1] & 127)) - 8192;
             hostParam(28, v / 8192.0f);
         }
+        else if (st == 0xD0 && len > 1) engine->setPressure((d[1] & 127) / 127.0);   // channel pressure (aftertouch)
+        else if (st == 0xA0 && len > 2) engine->setPressure((d[2] & 127) / 127.0);   // polyphonic pressure: the latest key's
         else if (st == 0xC0 && len > 1) {   // program change: the interface picks a Program chain step or a preset
             const uint32_t w = ccW.load(std::memory_order_relaxed);
             ccQueue[w & 63].store(0xC0000000u | (uint32_t)(d[1] & 127), std::memory_order_release);
@@ -440,7 +443,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
         NSDictionary *m = _cache[[NSString stringWithFormat:@"%@%d", kind, l]];
         if (m) [self apply:m remember:NO];
     }
-    for (int i = 0; i < 4; i++) { NSDictionary *m = _cache[[NSString stringWithFormat:@"lfo%d", i]]; if (m) [self apply:m remember:NO]; }
+    for (int i = 0; i < vs::NMOD; i++) { NSDictionary *m = _cache[[NSString stringWithFormat:@"lfo%d", i]]; if (m) [self apply:m remember:NO]; }
     for (int l = 0; l < vs::NL; l++) for (int k = 0; k < 4; k++) { NSDictionary *m = _cache[[NSString stringWithFormat:@"xs%d_%d", l, k]]; if (m) [self apply:m remember:NO]; }
     for (int l = 0; l < vs::NL; l++) for (int s = 0; s < 8; s++) { NSDictionary *m = _cache[[NSString stringWithFormat:@"grid%d_%d", l, s]]; if (m) [self apply:m remember:NO]; }
     // the audio track stays in the kernel; a new engine (after a sample-rate change) just points at it again
@@ -604,15 +607,24 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
             e->setMouse(numberFrom(m[@"x"], 0), numberFrom(m[@"y"], 0));
         } else if ([t isEqualToString:@"lfo"]) {
             const int i = (int)numberFrom(m[@"i"], -1);
-            vs::Lfo q; q.on = truthy(m[@"on"]); q.shape = (int)numberFrom(m[@"shape"], 0); q.bi = truthy(m[@"bi"]); q.sync = truthy(m[@"sync"]);
+            vs::Lfo q; q.on = truthy(m[@"on"]); q.shape = (int)numberFrom(m[@"shape"], 0); q.bi = m[@"bi"] ? truthy(m[@"bi"]) : (i < 8 ? 1 : 0); q.sync = truthy(m[@"sync"]);
             q.hz = numberFrom(m[@"hz"], 1); q.beats = numberFrom(m[@"beats"], 4);
+            q.inv = truthy(m[@"inv"]); q.reset = truthy(m[@"reset"]); q.phase0 = numberFrom(m[@"phase"], 0); q.fine = numberFrom(m[@"fine"], 0); q.kt = numberFrom(m[@"kt"], 0);
+            q.gain = numberFrom(m[@"gain"], 1); q.rgain = numberFrom(m[@"rgain"], 0); q.env = truthy(m[@"env"]); q.dly = numberFrom(m[@"dly"], 0); q.att = numberFrom(m[@"att"], 0.01);
+            q.dec = numberFrom(m[@"dec"], 0.3); q.sus = numberFrom(m[@"sus"], 1); q.rel = numberFrom(m[@"rel"], 0.3); q.curve = (int)numberFrom(m[@"curve"], 0);
+            q.hp = numberFrom(m[@"hp"], 0); q.lp = numberFrom(m[@"lp"], 0); q.len = numberFrom(m[@"len"], 4); q.loop = m[@"loop"] ? truthy(m[@"loop"]) : 1;
+            if ([m[@"pts"] isKindOfClass:NSArray.class]) for (id pt in (NSArray *)m[@"pts"]) {
+                if (![pt isKindOfClass:NSArray.class] || [(NSArray *)pt count] < 2 || q.np >= 16) continue;
+                q.px[q.np] = numberFrom(((NSArray *)pt)[0], 0); q.py[q.np] = numberFrom(((NSArray *)pt)[1], 0); q.np++;
+            }
+            q.src = (int)numberFrom(m[@"src"], 0); q.ccn = (int)numberFrom(m[@"cc"], 1); q.smooth = numberFrom(m[@"smooth"], 0); q.amp = numberFrom(m[@"amp"], 1); q.dc = numberFrom(m[@"dc"], 0);
             if ([m[@"dests"] isKindOfClass:NSArray.class]) for (id d in (NSArray *)m[@"dests"]) {
                 if (![d isKindOfClass:NSDictionary.class] || q.nd >= 8) continue;
                 vs::LfoDest &o = q.dests[q.nd++];
                 o.a = (int)numberFrom(d[@"a"], -1); o.amt = numberFrom(d[@"amt"], 0); o.min = numberFrom(d[@"min"], 0); o.max = numberFrom(d[@"max"], 1);
                 o.log = truthy(d[@"log"]); o.pow = numberFrom(d[@"pow"], 0); o.disc = truthy(d[@"disc"]);
             }
-            if (i >= 0 && i < 4) { e->setLfo(i, q); if (remember) [self remember:m key:[NSString stringWithFormat:@"lfo%d", i]]; }
+            if (i >= 0 && i < vs::NMOD) { e->setLfo(i, q); if (remember) [self remember:m key:[NSString stringWithFormat:@"lfo%d", i]]; }
         }
     }
     os_unfair_lock_unlock(&_kernel.lock);

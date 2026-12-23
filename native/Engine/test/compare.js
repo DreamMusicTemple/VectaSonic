@@ -33,7 +33,14 @@ function send(m) {
     case 'trackClear': cmds.push('trackClear'); break;
     case 'grid': cmds.push(`grid ${m.l} ${m.s} ${m.sq.length} ${m.sq.join(' ')}`); break;
     case 'env': cmds.push(`env ${m.x} ${m.y}`); break;
-    case 'lfo': cmds.push(`lfo ${m.i} ${m.on ? 1 : 0} ${m.shape} ${m.bi ? 1 : 0} ${m.sync ? 1 : 0} ${m.hz} ${m.beats} ${m.dests.length} ` + m.dests.map((d) => `${d.a} ${d.amt} ${d.min} ${d.max} ${d.log ? 1 : 0} ${d.pow || 0} ${d.disc ? 1 : 0}`).join(' ')); break;
+    case 'lfo': {
+      const g = (v, d) => (typeof v === 'number' ? v : d), pts = (m.pts || []).slice(0, 16), bi = m.bi === undefined ? (m.i < 8 ? 1 : 0) : m.bi ? 1 : 0, b = (x) => (x ? 1 : 0);
+      cmds.push(`lfo ${m.i} ${b(m.on)} ${m.shape | 0} ${bi} ${b(m.sync)} ${g(m.hz, 1) || 1} ${g(m.beats, 4) || 4} ${b(m.inv)} ${b(m.reset)} ${g(m.phase, 0)} ${g(m.fine, 0)} ${g(m.kt, 0)} ${g(m.gain, 1)} ${g(m.rgain, 0)} ${b(m.env)} ${g(m.dly, 0)} ${g(m.att, 0.01)} ${g(m.dec, 0.3)} ${g(m.sus, 1)} ${g(m.rel, 0.3)} ${g(m.curve, 0) | 0} ${g(m.hp, 0)} ${g(m.lp, 0)} ${g(m.len, 4)} ${m.loop === undefined ? 1 : b(m.loop)} ${g(m.src, 0) | 0} ${g(m.cc, 1) | 0} ${g(m.smooth, 0)} ${g(m.amp, 1)} ${g(m.dc, 0)} ${pts.length} ` + pts.map((q) => q[0] + ' ' + q[1]).join(' ') + ` ${m.dests.length} ` + m.dests.map((d) => `${d.a} ${d.amt} ${d.min} ${d.max} ${d.log ? 1 : 0} ${d.pow || 0} ${d.disc ? 1 : 0}`).join(' '));
+      break;
+    }
+    case 'cc': cmds.push(`cc ${m.n} ${m.v}`); break;
+    case 'allNotesOff': cmds.push('alloff'); break;
+    case 'press': cmds.push(`press ${m.v}`); break;
   }
 }
 function fresh() { e = new Engine(48000); e.post = (m) => { if (m.t === 'script' && !m.err) results.push('ok ' + m.kind + ' ' + m.sliders.length); else if (m.t === 'script' && m.ok === false && !/While running/.test(m.err)) results.push('err ' + m.err); else if (m.t === 'stack') results.push('stack ' + m.errs.length); }; cmds.push('new 48000'); }
@@ -121,6 +128,24 @@ run('input auto, nothing arriving', 60); setSig(0.6, 220, 330); run('input auto,
 send({ t: 'p', a: 21, v: 2, i: 1 }); send({ t: 'p', a: 22, v: 1, i: 1 }); setSig(0.4, 110, 165); run('input always on layer 1', 120); send({ t: 'p', a: 21, v: 0, i: 1 }); run('input off', 60); setSig(0, 0, 0);
 // mono input (left = right): drawn as a figure, Y a quarter cycle later
 send({ t: 'p', a: 21, v: 1, i: 1 }); send({ t: 'p', a: 22, v: 1, i: 1 }); setSig(0.5, 110, 110); run('mono input becomes a figure', 600); setSig(0.5, 110, 165); run('stereo again', 300); setSig(0, 0, 0); send({ t: 'p', a: 21, v: 0, i: 1 });
+// modulation: the new LFO shapes and options, envelopes, breakpoints and MIDI sources, all at once with notes
+{
+  const D = [{ a: 109, amt: 0.3, min: -180, max: 180 }, { a: 101, amt: -0.2, min: 1, max: 2000, log: 1 }, { a: 104, amt: 0.25, min: -1, max: 1 }, { a: 177, amt: 0.2, min: 0, max: 5, pow: 3 }];
+  for (let sh = 5; sh <= 15; sh++) {
+    fresh(); send({ t: 'all', buf: base({ 6: 0 }) }); send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 });
+    send({ t: 'lfo', i: sh % 8, on: 1, shape: sh, bi: sh % 2, inv: sh % 3 === 0 ? 1 : 0, sync: sh % 4 === 0 ? 1 : 0, reset: sh % 2, hz: 2.5 + sh, beats: 0.75, phase: sh / 20, fine: sh - 10, kt: 0.5,
+      gain: 0.9, rgain: sh % 3 ? 0.4 : 0, env: sh % 2, dly: 0.02, att: 0.05, dec: 0.1, sus: 0.6, rel: 0.08, hp: sh > 12 ? 2 : 0, lp: sh % 5 ? 30 : 0, dests: D.slice(0, 1 + (sh % 4)) });
+    send({ t: 'note', on: 1, n: 62, v: 0.8 }); run('mod lfo shape ' + sh, 150); send({ t: 'note', on: 1, n: 69, v: 0.5 }); run('mod lfo shape ' + sh + ' second note', 100); send({ t: 'allNotesOff' }); run('mod lfo shape ' + sh + ' released', 60);
+  }
+  fresh(); send({ t: 'all', buf: base({ 501: 1, 503: 3 }) }); send({ t: 'tab', l: 0, buf: table('Cube', 512), n: 512 });
+  for (let k = 0; k < 6; k++) send({ t: 'lfo', i: 8 + k, on: 1, bi: k % 2, inv: k === 3 ? 1 : 0, curve: k % 3, att: 0.01 + k * 0.03, dec: 0.05 + k * 0.02, sus: k / 6, rel: 0.02 + k * 0.05, gain: 1 - k * 0.1, dests: [D[k % 4]] });
+  send({ t: 'lfo', i: 14, on: 1, reset: 1, sync: 1, len: 2, loop: 1, pts: [[0, 0], [0.2, 1], [0.5, 0.3], [0.9, 0.8], [1, 0]], dests: [D[0], D[2]] });
+  send({ t: 'lfo', i: 15, on: 1, len: 0.3, loop: 0, reset: 1, bi: 1, pts: [[0.1, 1], [0.6, 0]], dests: [D[1]] });
+  for (let k = 0; k < 6; k++) send({ t: 'lfo', i: 16 + k, on: 1, src: k, cc: 74, smooth: k * 0.02, amp: 0.5 + k * 0.2, dc: k * 0.05 - 0.1, dests: [D[(k + 1) % 4]] });
+  send({ t: 'cc', n: 74, v: 0.6 }); send({ t: 'press', v: 0.3 }); send({ t: 'p', a: 500, v: 0.7, i: 1 }); send({ t: 'p', a: 28, v: -0.5, i: 1 });
+  send({ t: 'note', on: 1, n: 60, v: 0.9 }); send({ t: 'note', on: 1, n: 67, v: 0.4 }); run('mod: envelopes, breakpoints, MIDI sources under the arpeggiator', 400);
+  send({ t: 'cc', n: 74, v: 0.1 }); send({ t: 'press', v: 0.9 }); run('mod: CC and pressure change', 150); send({ t: 'allNotesOff' }); run('mod: release', 120);
+}
 // stage 3: voice (glide, legato, velocity, curves, tune, octave, harmonic, master rate, tempo lock), output chain, depth darkness, 24 sliders
 fresh(); send({ t: 'all', buf: base({ 6: 1, 513: 0.08, 515: 23, 516: 1, 517: 3, 519: 0.7, 520: 1, 521: 0.8 }) }); send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 });
 send({ t: 'note', on: 1, n: 60, v: 0.4 }); run('glide: first note, soft', 120); send({ t: 'note', on: 1, n: 72, v: 0.9 }); run('glide up, legato over held key', 200);

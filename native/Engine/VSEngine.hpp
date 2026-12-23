@@ -18,7 +18,16 @@ struct Host {
 };
 
 struct LfoDest { int a = 0; double amt = 0, min = 0, max = 1, pow = 0; bool log = false, disc = false; };
-struct Lfo { int on = 0, shape = 0, bi = 1, sync = 0; double hz = 1, beats = 4, ph = 0, cyc = -1, sc = -1e300, a = 0, b = 0, out = 0; LfoDest dests[8]; int nd = 0; };
+// modulation source: 0-7 LFOs, 8-13 envelopes, 14-15 breakpoint envelopes, 16-24 MIDI sources (see the web engine)
+static const int NMOD = 25;
+struct Lfo {
+    int id = 0, kind = 0, on = 0, shape = 0, bi = 1, inv = 0, sync = 0, reset = 0;
+    double hz = 1, beats = 4, phase0 = 0, fine = 0, kt = 0, gain = 1, rgain = 0;
+    int env = 0; double dly = 0, att = 0.01, dec = 0.3, sus = 1, rel = 0.3; int curve = 0; double hp = 0, lp = 0, len = 4; int loop = 1, np = 0; double px[16] = { 0 }, py[16] = { 0 };
+    int src = 0, ccn = 1; double smooth = 0, amp = 1, dc = 0;
+    double ph = 0, cyc = -1, sc = -1e300, a = 0, b = 0, out = 0; long long lt = 0; double rb = 0, nk = 0, e = 0; int est = 4; double et = 0, pos = 0, y = 0, f1 = 0, f2 = 0;
+    LfoDest dests[8]; int nd = 0;
+};
 struct ScriptResult { bool ok = false; bool gen = false; std::string err; std::vector<Slider> sliders; };
 struct StackItem { std::string src; std::vector<std::pair<std::string, double>> vals; };
 struct StackError { int i; std::string err; };
@@ -60,7 +69,7 @@ class Engine {
 public:
     double sr;
     float P[NP], T[NP], Q[NP];
-    Lfo lfo[4];
+    Lfo lfo[NMOD]; long long ntrig = 0; double press = 0, cc[128] = { 0 };
     Layer L[NL];
     float vizBuf[VB * 14]; int vi = 0;
     double time = 0, beat = 0, note = 60; int held = 0; double mx = 0, my = 0;
@@ -84,12 +93,22 @@ public:
     Song song; std::vector<Pin> pins[NL];
     bool playing = false, wasPlaying = false, hostSync = false; double pos = 0, tbeat = 0;
 
-    explicit Engine(double sampleRate) : sr(sampleRate) { std::fill(P, P + NP, 0.f); std::fill(T, T + NP, 0.f); std::fill(Q, Q + NP, 0.f); std::fill(vizBuf, vizBuf + VB * 14, 0.f); }
+    explicit Engine(double sampleRate) : sr(sampleRate) { std::fill(P, P + NP, 0.f); std::fill(T, T + NP, 0.f); std::fill(Q, Q + NP, 0.f); std::fill(vizBuf, vizBuf + VB * 14, 0.f); for (int i = 0; i < NMOD; i++) { lfo[i].id = i; lfo[i].kind = i < 8 ? 0 : i < 14 ? 1 : i < 16 ? 2 : 3; } }
 
     // ---- the inbox (mirrors handle(m) in the web engine) ----
     void setParam(int a, double v, bool immediate) { if (a < 0 || a >= NP) return; T[a] = (float)v; if (immediate) { Q[a] = (float)v; P[a] = (float)v; } }
     void setAll(const float* buf, int n) { n = std::min(n, NP); std::copy(buf, buf + n, T); std::copy(buf, buf + n, P); std::copy(buf, buf + n, Q); }
-    void setLfo(int i, const Lfo& src) { if (i < 0 || i > 3) return; Lfo& d = lfo[i]; d.on = src.on; d.shape = src.shape; d.bi = src.bi; d.sync = src.sync; d.hz = src.hz ? src.hz : 1; d.beats = std::max(0.01, src.beats ? src.beats : 4.0); d.nd = std::min(8, src.nd); for (int k = 0; k < d.nd; k++) d.dests[k] = src.dests[k]; }
+    // settings only: the running state (phase, envelope level...) carries on
+    void setLfo(int i, const Lfo& m) {
+        if (i < 0 || i >= NMOD) return; Lfo& o = lfo[i];
+        o.on = m.on; o.shape = m.shape; o.bi = m.bi; o.inv = m.inv; o.sync = m.sync; o.reset = m.reset; o.hz = m.hz ? m.hz : 1; o.beats = std::max(0.01, m.beats ? m.beats : 4.0);
+        o.phase0 = m.phase0; o.fine = m.fine; o.kt = m.kt; o.gain = m.gain; o.rgain = m.rgain; o.env = m.env; o.dly = std::max(0.0, m.dly); o.att = m.att; o.dec = m.dec; o.sus = m.sus; o.rel = m.rel; o.curve = m.curve;
+        o.hp = std::max(0.0, m.hp); o.lp = std::max(0.0, m.lp); o.len = std::max(0.01, m.len); o.loop = m.loop; o.np = std::max(0, std::min(16, m.np)); for (int k = 0; k < o.np; k++) { o.px[k] = m.px[k]; o.py[k] = m.py[k]; }
+        o.src = m.src; o.ccn = std::max(0, std::min(127, m.ccn)); o.smooth = std::max(0.0, m.smooth); o.amp = m.amp; o.dc = m.dc;
+        o.nd = std::min(8, m.nd); for (int k = 0; k < o.nd; k++) o.dests[k] = m.dests[k];
+    }
+    void setCC(int n, double v) { if (n >= 0 && n < 128) cc[n] = v; }
+    void setPressure(double v) { press = v; }
     void setTable(int l, const float* buf, int n) { Layer& y = L[l]; n = std::max(0, std::min(n, MAXN)); y.input = false; std::copy(buf, buf + n * 4, y.base.begin()); y.bn = n; std::copy(buf, buf + n * 4, y.tab.begin()); y.n = n; y.rg = 0; }
     // a shape added to a layer (k 0..3); n = 0 removes it. Called off the render thread, under the kernel lock.
     void setShape(int l, int k, const float* buf, int n) {
@@ -229,6 +248,7 @@ public:
         if (arp) return;
         note = nn;
         if (P[518] >= 0.5 && was > 0) return;           // Legato: the envelopes keep running
+        ntrig++;
         for (int i = 0; i < NL; i++) if (!L[i].seq) { L[i].st = 0; L[i].pe = P[198 + i * 100]; }
     }
     void noteOff(double nn) {
@@ -270,7 +290,7 @@ public:
         const long long id = k * 4 + sub;
         if (id != arpStep) {
             arpStep = id;
-            if (!rest) { note = nn; if (P[512] >= 0.5 || sub == 0) for (int i = 0; i < NL; i++) if (!L[i].seq) { L[i].st = 0; L[i].pe = P[198 + i * 100]; } }
+            if (!rest) { note = nn; if (P[512] >= 0.5 || sub == 0) { ntrig++; for (int i = 0; i < NL; i++) if (!L[i].seq) { L[i].st = 0; L[i].pe = P[198 + i * 100]; } } }
         }
         arpGate = !rest && inG ? 1 : 0;
     }
@@ -326,7 +346,7 @@ public:
         if (P[513] <= 0.0005 || glj) { gn = note; glj = false; }
         else gn += (note - gn) * (1 - std::exp(-n / (sr * (double)P[513])));
         ecv = (int)jsRound(P[520]);
-        for (int i = 0; i < 4; i++) runLfo(lfo[i], dt);
+        for (int i = 0; i < NMOD; i++) runLfo(lfo[i], dt);
         react(n, iL, iR);
         const double master = P[0];
         bool anySolo = false;
@@ -527,22 +547,64 @@ private:
 
     void runLfo(Lfo& q, double dt) {
         if (!q.on || !q.nd) return;
-        double ph, cyc;
-        if (q.sync) { const double x = beat / q.beats; cyc = std::floor(x); ph = x - cyc; }
-        else { q.ph += q.hz * dt; if (q.ph >= 1) { q.cyc += std::floor(q.ph); q.ph -= std::floor(q.ph); } ph = q.ph; cyc = q.cyc; }
-        double u;
-        switch (q.shape) {
-            case 0: u = 0.5 + 0.5 * std::sin(TAU * ph); break;
-            case 1: u = 1 - std::fabs(2 * ph - 1); break;
-            case 2: u = ph < 0.5 ? 1 : 0; break;
-            case 3: if (cyc != q.sc) { q.sc = cyc; q.a = rnd(); } u = q.a; break;
-            case 4: { const double w = ph * 8, qi = std::floor(w) + cyc * 8; if (qi != q.sc) { q.sc = qi; q.a = q.b; q.b = rnd(); } const double f = w - std::floor(w); u = q.a + (q.b - q.a) * f * f * (3 - 2 * f); break; }
-            case 5: u = ph; break;
-            case 6: u = 1 - ph; break;
-            case 7: u = (std::exp(4 * ph) - 1) / 53.598; break;
-            default: u = (std::exp(4 * (1 - ph)) - 1) / 53.598;
+        const int gate = P[501] >= 0.5 ? arpGate : held > 0 ? 1 : 0;
+        bool trig = false; if (q.lt != ntrig) { q.lt = ntrig; trig = true; }
+        double v = 0;
+        if (q.kind == 0) {
+            if (trig && q.reset) { q.ph = 0; q.cyc++; q.rb = beat; }
+            double ph, cyc;
+            if (q.sync) { const double x = (beat - (q.reset ? q.rb : 0)) / q.beats; cyc = std::floor(x); ph = x - cyc; }
+            else {
+                const double hz = q.hz * std::pow(2.0, q.fine / 12 + q.kt * (gn - 60) / 12);
+                q.ph += hz * dt; if (q.ph >= 1) { q.cyc += std::floor(q.ph); q.ph -= std::floor(q.ph); } ph = q.ph; cyc = q.cyc;
+            }
+            if (q.phase0 != 0) { ph += q.phase0; ph -= std::floor(ph); }
+            double u;
+            const double r = ihash(cyc * 7 + q.id * 1009 + 3);
+            switch (q.shape) {
+                case 0: u = 0.5 + 0.5 * std::sin(TAU * ph); break;
+                case 1: u = 1 - std::fabs(2 * ph - 1); break;
+                case 2: u = ph < 0.5 ? 1 : 0; break;
+                case 3: if (cyc != q.sc) { q.sc = cyc; q.a = rnd(); } u = q.a; break;
+                case 4: { const double w = ph * 8, qi = std::floor(w) + cyc * 8; if (qi != q.sc) { q.sc = qi; q.a = q.b; q.b = rnd(); } const double f = w - std::floor(w); u = q.a + (q.b - q.a) * f * f * (3 - 2 * f); break; }
+                case 5: u = ph; break;
+                case 6: u = 1 - ph; break;
+                case 7: u = (std::exp(4 * ph) - 1) / 53.598; break;
+                case 8: u = (std::exp(4 * (1 - ph)) - 1) / 53.598; break;
+                case 9: q.nk++; u = ihash(q.nk * 7919 + q.id * 131 + 17); break;
+                case 10: u = 0.5 + (ph < 0.5 ? 0.5 : -0.5) * r; break;
+                case 11: u = 0.5 + (0.5 - std::fabs(2 * ph - 1)) * r; break;
+                case 12: u = 0.5 + (ph - 0.5) * r; break;
+                case 13: { const double pk = 0.1 + 0.8 * r; u = ph < pk ? ph / pk : (1 - ph) / (1 - pk); break; }
+                case 14: { const double k = std::floor(ph * 2) + cyc * 2, a = ihash(k * 5 + q.id * 77 + 9), b = ihash((k + 1) * 5 + q.id * 77 + 9), f = ph * 2 - std::floor(ph * 2); u = a + (b - a) * f; break; }
+                default: u = q.phase0;
+            }
+            v = q.bi ? (q.inv ? 1 - u * 2 : u * 2 - 1) : (q.inv ? 1 - u : u);
+            if (q.rgain > 0) v *= 1 - q.rgain * ihash(cyc * 13 + q.id * 7 + 11);
+            if (q.env) v *= envStep(q, gate, trig, dt, q.dly);
+        } else if (q.kind == 1) {
+            const double e = envStep(q, gate, trig, dt, 0);
+            v = q.curve == 1 ? std::sqrt(e) : q.curve == 2 ? e * e : e;
+            if (q.inv) v = 1 - v;
+            if (q.bi) v = v * 2 - 1;
+        } else if (q.kind == 2) {
+            if (trig && q.reset) q.pos = 0;
+            q.pos += dt * (q.sync ? (double)P[1] / 60 : 1) / q.len;
+            if (q.loop) q.pos -= std::floor(q.pos); else if (q.pos > 1) q.pos = 1;
+            const double x = q.pos; const int n = q.np; const double* X = q.px; const double* Y = q.py;
+            if (!n) v = 0; else if (x <= X[0]) v = Y[0]; else if (x >= X[n - 1]) v = Y[n - 1];
+            else { int k = 1; while (k < n - 1 && X[k] < x) k++; const double d = X[k] - X[k - 1]; v = d > 0 ? Y[k - 1] + (Y[k] - Y[k - 1]) * (x - X[k - 1]) / d : Y[k]; }
+            if (q.inv) v = 1 - v;
+            if (q.bi) v = v * 2 - 1;
+        } else {
+            const double x = q.src == 0 ? (double)P[28] : q.src == 1 ? (double)P[500] : q.src == 2 ? vel : q.src == 3 ? press : q.src == 4 ? (gn - 60) / 60 : cc[q.ccn];
+            if (q.smooth <= 0.0005) q.y = x; else q.y += (x - q.y) * (1 - std::exp(-dt / q.smooth));
+            v = q.dc + q.amp * q.y;
         }
-        const double v = q.bi ? u * 2 - 1 : u; q.out = v;
+        v *= q.gain;
+        if (q.lp > 0) { q.f1 += (v - q.f1) * (1 - std::exp(-TAU * q.lp * dt)); v = q.f1; }
+        if (q.hp > 0) { q.f2 += (v - q.f2) * (1 - std::exp(-TAU * q.hp * dt)); v -= q.f2; }
+        q.out = v;
         for (int j = 0; j < q.nd; j++) {
             const LfoDest& d = q.dests[j]; const int a = d.a; const double span = d.max - d.min;
             if (!(span > 0) || a < 0 || a >= NP) continue;
@@ -552,6 +614,16 @@ private:
             if (d.disc) w = jsRound(w);
             P[a] = (float)w;
         }
+    }
+    double envStep(Lfo& q, int gate, bool trig, double dt, double dly) {
+        if (trig) { q.est = 0; q.et = 0; }
+        if (!gate) { if (q.est < 4) q.est = 4; q.e += (0 - q.e) * (1 - std::exp(-4 * dt / std::max(0.002, q.rel))); return q.e; }
+        if (q.est >= 4) { q.est = 0; q.et = 0; }
+        q.et += dt;
+        if (q.est == 0) { if (q.et >= dly) { q.est = 1; } else return q.e; }
+        if (q.est == 1) { q.e += dt / std::max(0.0005, q.att); if (q.e >= 1) { q.e = 1; q.est = 2; } return q.e; }
+        q.e += (q.sus - q.e) * (1 - std::exp(-4 * dt / std::max(0.002, q.dec)));
+        return q.e;
     }
 
     void runScript(Layer& y, int li, double dtf) {

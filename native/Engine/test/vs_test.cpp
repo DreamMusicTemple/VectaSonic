@@ -45,7 +45,10 @@ int main(int argc, char** argv) {
         else if (c == "lseq") { int l, on; in >> l >> on; e->layerSeq(l, on != 0); }
         else if (c == "note") { int on; double n, v; in >> on >> n >> v; if (on) e->noteOn(n, v); else e->noteOff(n); }
         else if (c == "env") { double x, y; in >> x >> y; e->setMouse(x, y); }
-        else if (c == "lfo") { int i; Lfo q; in >> i >> q.on >> q.shape >> q.bi >> q.sync >> q.hz >> q.beats >> q.nd; for (int k = 0; k < q.nd; k++) { int lg, ds; in >> q.dests[k].a >> q.dests[k].amt >> q.dests[k].min >> q.dests[k].max >> lg >> q.dests[k].pow >> ds; q.dests[k].log = lg; q.dests[k].disc = ds; } e->setLfo(i, q); }
+        else if (c == "lfo") { int i; Lfo q; in >> i >> q.on >> q.shape >> q.bi >> q.sync >> q.hz >> q.beats >> q.inv >> q.reset >> q.phase0 >> q.fine >> q.kt >> q.gain >> q.rgain >> q.env >> q.dly >> q.att >> q.dec >> q.sus >> q.rel >> q.curve >> q.hp >> q.lp >> q.len >> q.loop >> q.src >> q.ccn >> q.smooth >> q.amp >> q.dc >> q.np; for (int k = 0; k < q.np; k++) in >> q.px[k] >> q.py[k]; in >> q.nd; for (int k = 0; k < q.nd; k++) { int lg, ds; in >> q.dests[k].a >> q.dests[k].amt >> q.dests[k].min >> q.dests[k].max >> lg >> q.dests[k].pow >> ds; q.dests[k].log = lg; q.dests[k].disc = ds; } e->setLfo(i, q); }
+        else if (c == "alloff") e->allNotesOff();
+        else if (c == "cc") { int n; double v; in >> n >> v; e->setCC(n, v); }
+        else if (c == "press") { double v; in >> v; e->setPressure(v); }
         else if (c == "grid") { int l, s, n; in >> l >> s >> n; std::vector<int> q(n); for (int i = 0; i < n; i++) in >> q[i]; e->setGrid(l, s, q); }
         else if (c == "trackBegin") { long long n; in >> n >> trackSr; trackL.assign((size_t)n, 0.f); trackR.assign((size_t)n, 0.f); e->setTrack(n ? trackL.data() : nullptr, n ? trackR.data() : nullptr, n, trackSr); }
         else if (c == "trackPart") { long long off, k; in >> off >> k; std::vector<float> f((size_t)(2 * k)); for (auto& v : f) in >> v; for (long long q = 0; q < k && off + q < (long long)trackL.size(); q++) { trackL[(size_t)(off + q)] = f[(size_t)q]; trackR[(size_t)(off + q)] = f[(size_t)(k + q)]; } }
