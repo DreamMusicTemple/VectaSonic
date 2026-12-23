@@ -323,6 +323,10 @@ html[data-theme="synthwave"] { --bg: #0D0812; --panel-rgb: 23, 14, 30; --line: #
 .bped path { fill: none; stroke: var(--acc); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .bped line { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .bped circle { fill: var(--acc); }
+
+/* the ? beside a section title, and the guide entry it opens */
+.sec .help { margin-left: auto; min-width: 28px; min-height: 26px; padding: 0 8px; border-radius: 13px; }
+.man-sub.flash { outline: 2px solid var(--acc); outline-offset: 4px; transition: outline-color 1.5s; }
 </style>
 </head>
 <body>
@@ -801,6 +805,11 @@ function VSEngineFactory() {
     o.src = num(m.src, 0) | 0; o.ccn = Math.max(0, Math.min(127, num(m.cc, 1) | 0)); o.smooth = Math.max(0, num(m.smooth, 0)); o.amp = num(m.amp, 1); o.dc = num(m.dc, 0);
     o.dests = (m.dests || []).slice(0, 8);
   }
+  /* oversampling filter: two low-pass sections (Butterworth, 4th order) at cutoff f (a fraction of the oversampled rate) */
+  function osCoef(c, f) {
+    const QS = [0.5411961001461969, 1.3065629648763766], w = TAU * f, cw = Math.cos(w), sw = Math.sin(w);
+    for (let q = 0; q < 2; q++) { const al = sw / (2 * QS[q]), a0 = 1 + al, k = q * 5; c[k] = (1 - cw) / 2 / a0; c[k + 1] = (1 - cw) / a0; c[k + 2] = (1 - cw) / 2 / a0; c[k + 3] = -2 * cw / a0; c[k + 4] = (1 - al) / a0; }
+  }
   /* soft clip: a smooth curve that reaches exactly 1 at 3 */
   function sclip(x) { return x <= -3 ? -1 : x >= 3 ? 1 : x * (27 + x * x) / (27 + 9 * x * x); }
   function ihash(n) { let h = (n | 0) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0; h = (h ^ (h >>> 16)) >>> 0; return h / 4294967296; }
@@ -816,6 +825,7 @@ function VSEngineFactory() {
       /* modulation sources: 0-7 LFOs, 8-13 envelopes (ADSR), 14-15 breakpoint envelopes, 16-24 MIDI sources */
       this.lfo = []; for (let i = 0; i < NMOD; i++) this.lfo.push(modNew(i));
       this.ntrig = 0; this.press = 0; this.cc = new Float64Array(128);
+      this.osc = new Float64Array(10); this.osKc = 1;
       this.L = [];
       for (let i = 0; i < NL; i++) this.L.push({
         tab: new Float32Array(MAXN * 4), base: new Float32Array(MAXN * 4), bn: 0, n: 0, ph: 0, cyc: 0, spin: [0, 0, 0], m: new Float32Array(9), cs: null, rg: 0, dots: 0, fade: 1, fadeT: 1, pin: false, pv: {}, errSent: false, input: false,
@@ -824,7 +834,7 @@ function VSEngineFactory() {
         xs: [], xn: 0, xmode: 0, xbeats: 4, fph: new Float32Array(8), hide: 0, jg: 1,
         inc: 0, lvl: 0, act: 1, phs: 0, tx: 0, ty: 0, tz: 0, dupN: 1, dupOff: 0, dupSpr: 1, fold: 0, drive: 1, thr: 1, fmix: 1,
         wob: 0, wobRate: 0, wobWaves: 1, crush: 0, trLen: 1, tr: 0, kal: 0, kalM: 0, tw: 0, twAx: 1, bend: 0, rip: 0, ripW: 0, ripR: 0, ripPh: 0,
-        pulse: 1, pe: 0, kp: 1, jit: 0, sm: 1, sx: 0, sy: 0, dash: 0, duty: 1, dashPh: 0, fish: 0, gin: 1, swap: 0,
+        pulse: 1, pe: 0, kp: 1, jit: 0, sm: 1, sx: 0, sy: 0, zl: 0, zh: 0, osz: new Float64Array(8), dash: 0, duty: 1, dashPh: 0, fish: 0, gin: 1, swap: 0,
         onn: 1, strA: 0, strE: 0, strS: 1, strAx: 1,
         ball: 0, ballR: 1, grid: 0, gridS: 1, flo: 0, floN: 5, floPh: 0, shx: 0, shy: 0, zN: 0, zSn: 0, zW: 1, zph: 0,
         at: [null, null, null, null], an: [0, 0, 0, 0], camWas: false,
@@ -1640,12 +1650,25 @@ function VSEngineFactory() {
       this.arpGate = !rest && inG ? 1 : 0;
     }
     /* with the arpeggiator running, a block is worked in 32-sample pieces, so its steps land within 0.7 ms */
+    /* the block is worked in smaller pieces while the arpeggiator plays (32 samples) or a fast LFO runs (32, 16 or 8
+       samples for LFOs above 20, 60 or 150 Hz), so that steps and LFO movement land on time */
     process(oL, oR, n, iL, iR) {
-      if (this.P[501] >= 0.5 && this.keys.length && n > 32) {
-        for (let o = 0; o < n; o += 32) { const m = Math.min(32, n - o); this.process1(oL.subarray(o, o + m), oR.subarray(o, o + m), m, iL ? iL.subarray(o, o + m) : iL, iR ? iR.subarray(o, o + m) : iR); }
+      let cs = this.P[501] >= 0.5 && this.keys.length ? 32 : 0;
+      const fh = this.fastHz(); if (fh > 20) { const c = fh > 150 ? 8 : fh > 60 ? 16 : 32; if (!cs || c < cs) cs = c; }
+      if (cs && n > cs) {
+        for (let o = 0; o < n; o += cs) { const m = Math.min(cs, n - o); this.process1(oL.subarray(o, o + m), oR.subarray(o, o + m), m, iL ? iL.subarray(o, o + m) : iL, iR ? iR.subarray(o, o + m) : iR); }
         return;
       }
       this.process1(oL, oR, n, iL, iR);
+    }
+    fastHz() {
+      let f = 0;
+      for (let i = 0; i < 8; i++) {
+        const q = this.lfo[i]; if (!q.on || !q.dests.length) continue;
+        const r = q.sync ? this.P[1] / 60 / q.beats : q.hz * Math.pow(2, q.fine / 12 + q.kt * (this.gn - 60) / 12);
+        if (r > f) f = r;
+      }
+      return f;
     }
     process1(oL, oR, n, iL, iR) {
       const P = this.P, T = this.T, sr = this.sr, dt = n / sr, o = this.o, viz = this.viz, Ls = this.L;
@@ -1704,6 +1727,9 @@ function VSEngineFactory() {
       const mf = P[100 + xl * 100 + 1], mD = Math.max(4, Math.min(2000, Math.round(sr / (4 * (mf > 1 ? mf : 1)))));
       /* Output (globals 524 to 534): feedback through high- and low-pass filters, stereo mode, rotate, DC offset,
          soft or hard clipping at Clip level, smoothing, then gain */
+      const osK = Math.round(P[536]) >= 2 ? 4 : Math.round(P[536]) >= 1 ? 2 : 1;
+      if (osK > 1 && osK !== this.osKc) { this.osKc = osK; osCoef(this.osc, 0.42 / osK); for (let l = 0; l < NL; l++) Ls[l].osz.fill(0); } else if (osK === 1) this.osKc = 1;
+      const zdf = P[535] > 0 && (P[537] < 19999 || P[538] > 0), zla = P[537] < 19999 ? 1 - Math.exp(-TAU * P[537] / sr) : 1, zha = P[538] > 0 ? 1 - Math.exp(-TAU * P[538] / sr) : 0;
       const fbA = P[524], ah = 1 - Math.exp(-TAU * P[525] / sr), al = 1 - Math.exp(-TAU * P[526] / sr);
       const stm = Math.round(P[527]), rot = P[528] * Math.PI / 180, rc = Math.cos(rot), rs = Math.sin(rot);
       const scl = P[529] >= 0.5, cl = P[530], dcx = P[531], dcy = P[532], og = P[533], smk = 1 - P[534] * 0.98;
@@ -1738,9 +1764,33 @@ function VSEngineFactory() {
             L.ph += L.inc; if (L.ph >= 1) { L.ph -= Math.floor(L.ph); L.cyc++; }
             this.xf(L, L.swap ? b2 : a, L.swap ? a : b2, xm === 3 && !tin ? (a + b2) * 0.5 * P[74] : 0, L.ph, t, 0); x = o[0]; y = o[1]; on = true;
           } else if (L.n > 0) {
+            const p0 = L.ph;
             if (L.pe !== 0) { L.ph += L.inc * Math.exp(L.pe * 0.057762265046662105); L.pe *= L.kp; if (L.pe < 0.001 && L.pe > -0.001) L.pe = 0; } else L.ph += L.inc;
+            const dph = L.ph - p0;
             if (L.ph >= 1) { L.ph -= Math.floor(L.ph); L.cyc++; }
-            this.pt(L, L.ph, t); x = o[0]; y = o[1]; bl = o[2];
+            if (osK > 1) {
+              /* Oversampling (global 536): the shape is read at 2 or 4 points within this sample and averaged, which
+                 takes the edge off the high harmonics that sharp corners and jumps would otherwise fold down */
+              const z = L.osz, c = this.osc; let fx = 0, fy = 0;
+              for (let j = 1; j <= osK; j++) {
+                let u = p0 + dph * j / osK; u -= Math.floor(u); this.pt(L, u, t);
+                let vx = o[0], vy = o[1];
+                for (let q = 0; q < 2; q++) {   /* two low-pass sections (4th order Butterworth) at the oversampled rate */
+                  const k = q * 5, zq = q * 4;
+                  const ox = c[k] * vx + z[zq]; z[zq] = c[k + 1] * vx - c[k + 3] * ox + z[zq + 1]; z[zq + 1] = c[k + 2] * vx - c[k + 4] * ox; vx = ox;
+                  const oy = c[k] * vy + z[zq + 2]; z[zq + 2] = c[k + 1] * vy - c[k + 3] * oy + z[zq + 3]; z[zq + 3] = c[k + 2] * vy - c[k + 4] * oy; vy = oy;
+                }
+                fx = vx; fy = vy;
+              }
+              x = fx; y = fy; bl = o[2];
+            } else { this.pt(L, L.ph, t); x = o[0]; y = o[1]; bl = o[2]; }
+            /* Far side dim filters (globals 537 low-pass, 538 high-pass) on each layer's dimming */
+            if (zdf && bl <= 0) {
+              const d0 = bl < 0 ? -bl : 0;
+              L.zl += (d0 - L.zl) * zla; let d = L.zl;
+              if (zha > 0) { L.zh += (d - L.zh) * zha; d -= L.zh; if (d < 0) d = 0; }
+              bl = d > 0.001 ? -(d > 0.95 ? 0.95 : d) : 0;
+            }
             if (L.phs > 0.0005) { let u2 = L.ph + L.phs; u2 -= Math.floor(u2); this.pt(L, u2, t); y = o[1]; }
             on = true;
           }
@@ -7048,7 +7098,9 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), v);
       else if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v);
     }
-    for (var i = 2; i < arguments.length; i++) { var c = arguments[i]; if (Array.isArray(c)) c.forEach(function (x) { if (x != null) e.append(x); }); else if (c != null) e.append(c); }
+    /* children may be nested lists at any depth (the user guide builds them that way) */
+    var add = function (c) { if (Array.isArray(c)) c.forEach(add); else if (c != null) e.append(c); };
+    for (var i = 2; i < arguments.length; i++) add(arguments[i]);
     return e;
   }
   function rc(el) { var k = []; [].slice.call(arguments, 1).forEach(function (x) { if (Array.isArray(x)) x.forEach(function (y) { if (y != null) k.push(y); }); else if (x != null) k.push(x); }); el.replaceChildren.apply(el, k); }
@@ -7136,6 +7188,9 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
   P(533, 'out.gain', 'Output gain', 0.1, 4, 1, { dec: 2, unit: '×', short: 'Gain' });
   P(534, 'out.smooth', 'Smoothing', 0, 1, 0, { pct: 1, short: 'Smoothing' });
   P(535, 'scope.depthShade', 'Far side dim', 0, 1, 0, { pct: 1, short: 'Depth darkness' });
+  P(536, 'out.oversampling', 'Oversampling', 0, 2, 0, { disc: 1, dec: 0, short: 'Oversampling' });
+  P(537, 'scope.dimLowPass', 'Far side dim low-pass', 1, 20000, 20000, { unit: ' Hz', log: 1, dec: 0, short: 'Dim low-pass' });
+  P(538, 'scope.dimHighPass', 'Far side dim high-pass', 0, 2000, 0, { unit: ' Hz', dec: 0, short: 'Dim high-pass' });
   /* script sliders 17 to 24 of each layer live at 540 + layer * 8 (the layer block has room for 16) */
   for (var xl0 = 0; xl0 < 4; xl0++) for (var xs0 = 0; xs0 < 8; xs0++) P(540 + xl0 * 8 + xs0, 'layer' + (xl0 + 1) + '.script' + (17 + xs0), 'L' + (xl0 + 1) + ' Script slider ' + (17 + xs0), 0, 1, 0.5, { short: 'Script slider ' + (17 + xs0), layer: xl0, script: 16 + xs0 });
   for (var rm0 = 0; rm0 < 6; rm0++) {
@@ -7269,7 +7324,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     var o = lfo0(i); if (!q || typeof q !== 'object') return o;
     var num = function (v, d, a, b) { v = +v; return isFinite(v) ? clamp(v, a, b) : d; };
     o.on = !!q.on; o.shape = clamp(Math.round(+q.shape) || 0, 0, LFO_SHAPES.length - 1); o.bi = q.bi === undefined ? o.bi : !!q.bi; o.inv = !!q.inv; o.sync = q.sync === undefined ? o.sync : !!q.sync;
-    o.hz = clamp(+q.hz || 1, 0.01, 30); o.div = clamp(Math.round(+q.div) || 0, 0, LFO_DIV.length - 1); o.phase = num(q.phase, 0, 0, 1); o.fine = num(q.fine, 0, -12, 12); o.kt = num(q.kt, 0, 0, 1);
+    o.hz = clamp(+q.hz || 1, 0.01, 500); o.div = clamp(Math.round(+q.div) || 0, 0, LFO_DIV.length - 1); o.phase = num(q.phase, 0, 0, 1); o.fine = num(q.fine, 0, -12, 12); o.kt = num(q.kt, 0, 0, 1);
     o.gain = num(q.gain, 1, 0, 2); o.rgain = num(q.rgain, 0, 0, 1); o.reset = q.reset === undefined ? o.reset : !!q.reset; o.env = !!q.env;
     o.dly = num(q.dly, o.dly, 0, 8); o.att = num(q.att, o.att, 0, 8); o.dec = num(q.dec, o.dec, 0.002, 8); o.sus = num(q.sus, o.sus, 0, 1); o.rel = num(q.rel, o.rel, 0.002, 8); o.curve = clamp(Math.round(+q.curve) || 0, 0, 2);
     o.hp = num(q.hp, 0, 0, 20); o.lp = num(q.lp, 0, 0, 50); o.len = num(q.len, o.len, 0.05, 64); o.loop = q.loop === undefined ? true : !!q.loop;
@@ -8210,6 +8265,15 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     return b;
   }
   function sec(t, extra) { return h('div', { class: 'sec' }, h('span', { text: t }), extra); }
+  /* a section title with a ? that opens the user guide at the entry about it */
+  function hsec(t, topic) { var b = btn('?', function () { openHelp(topic); }, 'mini help'); b.setAttribute('aria-label', 'Help: ' + topic); return sec(t, b); }
+  function openHelp(topic) {
+    openInfo(false);
+    var hit = Array.prototype.find.call(document.querySelectorAll('#modal .man-sub'), function (e) { return e.textContent === topic; });
+    if (!hit) return;
+    var d = hit.closest('details'); if (d) d.open = true;
+    setTimeout(function () { hit.scrollIntoView({ block: 'start' }); hit.classList.add('flash'); setTimeout(function () { hit.classList.remove('flash'); }, 1600); }, 30);
+  }
   function note(t) { return h('p', { class: 'note', text: t }); }
   function attachMenu(el, a) {
     var t = 0, sx = 0, sy = 0, cancel = function () { clearTimeout(t); };
@@ -8579,7 +8643,10 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       slider(534, 'Smoothing', 'insp'),
       slider(533, 'Gain', 'insp', function (v) { return '× ' + v.toFixed(2); }),
       slider(535, 'Far side dim', 'insp'),
-      note('Feedback sends the output back into itself through a high-pass and a low-pass filter, for trails and echoes in the picture. Rotate turns the whole output. Clip level limits it, hard or (with Soft clipping) with a rounded edge. DC offset moves the picture. Smoothing softens sharp corners and harsh highs. Far side dim draws the far side of 3D shapes dimmer on the scope.'));
+      slider(537, 'Dim low-pass', 'insp', function (v) { return v >= 19999 ? 'Off' : Math.round(v) + ' Hz'; }),
+      slider(538, 'Dim high-pass', 'insp', function (v) { return v < 0.5 ? 'Off' : Math.round(v) + ' Hz'; }),
+      h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Oversampling' }), pick(536, 'oOver', 'Oversampling', [[0, 'Off'], [1, '2×'], [2, '4×']])),
+      note('Feedback sends the output back into itself through a high-pass and a low-pass filter, for trails and echoes in the picture. Rotate turns the whole output. Clip level limits it, hard or (with Soft clipping) with a rounded edge. DC offset moves the picture. Smoothing softens sharp corners and harsh highs. Far side dim draws the far side of 3D shapes dimmer on the scope; its low-pass smooths the dimming and its high-pass dims only where the depth changes quickly. Oversampling reads each shape 2 or 4 times per sample and averages, for cleaner sharp corners and jumps at high pitches, at 2 or 4 times the drawing work.'));
   }
   /* Global > Arpeggiator */
   var ARPMODES = ['Up', 'Down', 'Up and down', 'Down and up', 'Up and down, ends twice', 'Random', 'As played', 'Converge (outside in)', 'Diverge (inside out)', 'Low note between each', 'High note between each'];
@@ -8684,7 +8751,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     var groups = function () { return [h('optgroup', { label: 'Global' }, laneChoices(undefined, true).map(function (c) { return h('option', { value: c[0], text: c[1] }); }))].concat([0, 1, 2, 3].map(function (l) { return h('optgroup', { label: 'Layer ' + (l + 1) }, laneChoices(l, true).map(function (c) { return h('option', { value: c[0], text: c[1] }); })); })); };
     MODSEC.forEach(function (ms, si) {
       var pick = S.ui.modPick[si];
-      body.append(sec(ms[0]), h('div', { class: 'trio wrap modpick' }, Array.from({ length: ms[2] }, function (x, k) {
+      body.append(hsec(ms[0], si === 0 ? 'LFOs' : 'Envelopes, breakpoints and MIDI sources'), h('div', { class: 'trio wrap modpick' }, Array.from({ length: ms[2] }, function (x, k) {
         var i = ms[1] + k, o = S.lfos[i];
         return btn(String(k + 1) + (o.on && o.dests.length ? ' •' : ''), function () { S.ui.modPick[si] = i; save(); buildInsp(); }, 'mini', i === pick);
       })));
@@ -8712,7 +8779,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       out.push(h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Shape' }), sel('lfoShape', MOD_NAME(i) + ' shape', LFO_SHAPES, 'shape')), lfoWave(o));
       out.push(h('div', { class: 'trio' }, tog('sync', 'Tempo sync'), tog('reset', 'Reset on note'), tog('env', 'Envelope')));
       if (o.sync) { var dv = h('select', { id: 'lfoDiv' + i, 'aria-label': MOD_NAME(i) + ' length' }, LFO_DIV.map(function (d, q) { return h('option', { value: q, selected: o.div === q, text: d[0] }); })); dv.addEventListener('change', function () { o.div = +dv.value; push(); }); out.push(h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Length' }), dv)); }
-      else out.push(oslider(o, 'hz', 'Rate', 0.01, 30, i, function (v) { return v.toFixed(2) + ' Hz'; }, true), oslider(o, 'fine', 'Fine', -12, 12, i, function (v) { return v.toFixed(2) + ' st'; }), oslider(o, 'kt', 'Keytrack', 0, 1, i, PCT));
+      else out.push(oslider(o, 'hz', 'Rate', 0.01, 500, i, function (v) { return v < 10 ? v.toFixed(2) + ' Hz' : v < 100 ? v.toFixed(1) + ' Hz' : Math.round(v) + ' Hz'; }, true), oslider(o, 'fine', 'Fine', -12, 12, i, function (v) { return v.toFixed(2) + ' st'; }), oslider(o, 'kt', 'Keytrack', 0, 1, i, PCT));
       out.push(oslider(o, 'phase', o.shape === 15 ? 'Value' : 'Phase', 0, 1, i, PCT), oslider(o, 'gain', 'Gain', 0, 2, i, PCT), oslider(o, 'rgain', 'Random gain', 0, 1, i, PCT));
       if (o.env) out.push(oslider(o, 'dly', 'Delay', 0, 8, i, SEC, false), oslider(o, 'att', 'Attack', 0, 8, i, SEC), oslider(o, 'dec', 'Decay', 0.002, 8, i, SEC, true), oslider(o, 'sus', 'Sustain', 0, 1, i, PCT), oslider(o, 'rel', 'Release', 0.002, 8, i, SEC, true));
       out.push(oslider(o, 'hp', 'High-pass', 0, 20, i, function (v) { return v < 0.01 ? 'Off' : v.toFixed(2) + ' Hz'; }), oslider(o, 'lp', 'Low-pass', 0, 50, i, function (v) { return v < 0.01 ? 'Off' : v.toFixed(1) + ' Hz'; }));
@@ -8809,7 +8876,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
         return h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Gradient' }), g);
       })(), slider(8, 'Spread', 'insp'), slider(9, 'Drift', 'insp'),
       note('Gradient hue shades every trace from left to right. Each scope: around each layer\'s own colour. Combined: all layers share one gradient, centred on layer 1\'s hue. Drift makes the colours travel.'),
-      sec('Masks'), maskBlock(),
+      hsec('Masks', 'Layer masks'), maskBlock(),
       note('Pick, for each layer, which layer cuts it. The masked layer then shows only what lies inside the masking layer\'s outline, so a small circle on layer 3 can cut a large object on layer 1, layer 2 or both. One layer can mask any number of layers. A Mask effect on the masking layer adds its own settings: keep outside, onto the edge, or the mask not drawn.'),
       sec('Program chain'), chainBlock(),
       sec('Input from Vektur Vortex'), (function () {
@@ -8826,12 +8893,12 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       note('Left channel drives X (across), right channel drives Y (up). Auto: the chosen layer draws the incoming signal whenever one arrives and goes back to its own object when it stops. Load Vektur Sonic FX after Vektur Vortex in a host such as AUM, or open both apps side by side. The layer\'s Input gain and Swap settings apply.'),
       h('div', null, Math.round(gp(21)) === 3 ? slider(74, 'Z depth', 'insp') : null,
       Math.round(gp(21)) === 3 ? note('XY shape draws the input purely as a scope picture: left is X, right is Y, both always on, with no help for mono sound. Z depth lifts the picture into depth by the sum of left and right, so turning the layer (Rotate X and Y, or a Spin effect) shows it in 3D.') : null),
-      sec('Voice'), voiceBlock(),
-      sec('Arpeggiator'), arpBlock(),
-      sec('Output'), outBlock(),
-      sec('Audio react and routes'), reactBlock(),
+      hsec('Voice', 'Voice: glide, tuning and velocity'), voiceBlock(),
+      hsec('Arpeggiator', 'Arpeggiator'), arpBlock(),
+      hsec('Output', 'Output: feedback, stereo and clipping'), outBlock(),
+      hsec('Audio react and routes', 'Audio react'), reactBlock(),
       note('Audio react listens to the input (the sound coming into Vektur Sonic FX, or the microphone in the app) and splits it into Low, Mid and High bands. Pulse makes a layer swell with the loudness of one band. Routes also take the Mod wheel and Pitch bend, which work with Audio react off. Each Route sends a band to one layer\'s size, rotation (X, Y, Z), position (X, Y, Z), level, or any setting of its eight effects; Amount sets how far and which way. Low band up to and High band from set where the bands split. With Input on Off the layers keep their own shapes and simply react.'),
-      sec('Camera'), h('div', { class: 'trio' }, toggle(10, 'Camera on', 'insp', 'grow'), toggle(11, 'L1', 'insp'), toggle(12, 'L2', 'insp'), toggle(13, 'L3', 'insp'), toggle(14, 'L4', 'insp')),
+      hsec('Camera', 'Camera'), h('div', { class: 'trio' }, toggle(10, 'Camera on', 'insp', 'grow'), toggle(11, 'L1', 'insp'), toggle(12, 'L2', 'insp'), toggle(13, 'L3', 'insp'), toggle(14, 'L4', 'insp')),
       slider(15, 'Height', 'insp'), slider(16, 'Distance', 'insp'), slider(17, 'Bank', 'insp'), slider(18, 'Axis Y', 'insp'), slider(19, 'Axis X', 'insp'), slider(20, 'Speed', 'insp'),
       note('The camera flies round the layers you pick, all together, with the Fly around script. Speed is in turns per bar, locked to the tempo. Height looks down from above or up from below, Distance sets how close it flies, Bank tilts the horizon. Axis Y is how much of the loop goes round; Axis X is how much goes over the top and underneath.'),
       h('div', null, NATIVE ? null : sec('Sample rate'), NATIVE ? null : h('div', { class: 'row' }, rate, h('span', { class: 'grow mono dim', text: ctx ? 'running at ' + (ctx.sampleRate / 1000) + ' kHz' : '' }))),   /* in the app, iOS or the host sets the rate */
@@ -9564,7 +9631,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     ['Script library', ['Find, at the top of the library, matches script names, groups and descriptions, word by word: try camera, dance or sphere. Clear it with the x or Escape.', 'Script library in the code window holds ready-made effects: fades, strobes, motion, text and cinematic moves, mirrors and mandalas, cymatics, particles, physics, sidechain, crop circles, masks and interference, springs and spheres, and infinite shapes.', 'Masks and interference: Scanner reveal sweeps a band of lines that bends around a hidden shape. Force field, Mask window and Mask blinds hide or bend parts of any object. Interference and Moire scripts make patterns from waves and lines that cross.', 'Springs and spheres: Spiral ball is a sphere wound from one spiral that pulls apart into a coil spring, splits in two and can be woven double. Plasma sphere adds waves, twist and spikes. Pull apart, Slice apart and Spherize do the same kind of thing to any object.', 'Glyphs and lattices: Glyph cuts makes hard cuts between eight signs in time with the tempo. Lattice morph is a grid that bows into stars and diamonds, crumples and opens a hole. Fractal border grows square teeth on any polygon, from gears to fractal islands. Vesica eye blinks on the beat and Peanut pinches a ring in two. Polar wrap bends any flat object into a ring, Centre hole punches through it, Crumple crushes its outline in tempo steps and Sparkle scatters bright knots around it. The Glyphs object group and the Signal glyphs presets go with them.', 'Wave fields: Ridgelines draws a stack of wavy lines as a landscape seen from above, hiding each line where a nearer ridge rises in front of it. Its sixteen sliders follow the original closely: lines, two waves (vol, freq, run, shift, bow), fall, a wobble on the line spacing (yvol, yfreq, yphas) and hiders. Mountain ridges and Pulsar ridges use the same hidden-line idea, and Hide behind stacks copies of any object like sheets of card.', 'Figures and journeys: Cycling stick man pedals a bicycle with turning wheels and working knees. Karate stick man throws a punch and a high kick in time with the tempo. City flight flies you along a road between tall blocks that are built without end on both sides. Drive by, Chop, Crawl and Orbit and spin move any object: try them on the Sports car, Axe, Gecko and Satellite.', 'Infinite: shapes with no end that stream past for ever, such as Infinite sine wave, Infinite wave (sine, triangle, square, sawtooth), Infinite lines, grid floor, tunnel, spiral, helix, beads and zoom squares.', 'Object scripts change whatever the layer shows, so they work on text and 3D objects. Shape scripts draw their own picture. All-layers scripts take over all four layers, for example Planetary orbits.', 'Speed and amount: in the Mirrors and mandalas group, the main controls each come with a speed slider and an amount slider. Speed sets how fast the control moves by itself and amount how far it travels, as a percentage of its own value. With either at zero the control stays where you set it. Kaleidoscope has them for segments, reach and spin; Mandala maker for petals, rings, depth and spin; Mirror and Four-way mirror for gap; Echo tunnel for twist; Water reflection for ripple; Spirograph for wheel and pen position.', 'Scripts can set four things: pen = 0 lifts the beam for a point, fade sets the layer level, dotted = 1 draws points as dots, and copies draws the shape several times in one pass.']],
     ['Scope look', ['Analog CRT adds beam dimming, jitter, bloom, retrace lines and a vignette. Persistence, Glow and Thickness fine-tune it.', 'Full screen puts the scope on plain black behind the panels. Opacity fades every panel together, and the panels keep working at any setting. Hide all clears the screen; tap to bring the panels back.']],
     ['Presets', ['Find, at the top of the bank, narrows the list as you type: it matches preset names and their groups, word by word, and also your own presets. Clear it with the x or Escape.', 'Presets holds the DMT CYMATICS bank and your own. Saving stores every setting, script, script stack, envelope, effect, note, pin, text, imported shape and all timeline animation, including the tempo lane.', 'Init, at the top of the list, is the clean starting point. It puts every setting back to its starting value, stops playback, empties cached shapes, text and thumbnails, removes imported shapes from memory and restarts the sound engine. Your saved presets and MIDI map are kept.', 'Presets travel as files. Share on one of your presets, Share current sound or Share my bank opens the share sheet, so you can AirDrop it, send it by Messages or Mail, or save it in Files. Whoever receives it chooses Add from file.']],
-    ['LFOs', ['The Mod tab has 8 LFOs. Tap a number to show that LFO; a dot means it is on and moving something. Each one moves parameters back and forth by itself.', 'Shape: Sine, Triangle, Square, Sample & Hold (a new random step each cycle), Smooth random, Ramp Up, Ramp Down, Exponential Up and Down, Noise, Random square, Random triangle and Random saw (a new height every cycle), Random peak (the top moves every cycle), Random ramps, and Manual, which holds the value of the Phase knob so the LFO works as a macro knob. A small picture shows two cycles.', 'Bipolar swings equally above and below the value you set; off, it moves one way, upward. Invert turns the shape upside down.', 'Rate: free from 0.01 to 30 Hz, with Fine (in semitones) and Keytrack, which raises the rate with higher notes. Tempo sync locks the cycle to the tempo instead: 32 bars down to 1/64 notes, with dotted and triplet lengths. Reset on note starts the cycle again on every note. Phase sets where the cycle starts.', 'Gain scales the whole LFO; Random gain gives every cycle a different height. Envelope fades the LFO in and out with the keys: Delay, Attack, Decay, Sustain and Release. High-pass and Low-pass smooth the result (Off at 0).', 'Destinations: choose + Add destination. The list holds the same parameters as the timeline lanes, for the global settings and all four layers. Each source drives up to eight destinations, each with its own amount from -100% to +100% of that control\'s range; a negative amount moves it the other way. Double-tap an amount to set it to 0.', 'Sources add to the value you set (and to any timeline automation) inside the sound engine, so the slider on screen stays where you put it. All their settings are saved with the preset.']],
+    ['LFOs', ['The Mod tab has 8 LFOs. Tap a number to show that LFO; a dot means it is on and moving something. Each one moves parameters back and forth by itself.', 'Shape: Sine, Triangle, Square, Sample & Hold (a new random step each cycle), Smooth random, Ramp Up, Ramp Down, Exponential Up and Down, Noise, Random square, Random triangle and Random saw (a new height every cycle), Random peak (the top moves every cycle), Random ramps, and Manual, which holds the value of the Phase knob so the LFO works as a macro knob. A small picture shows two cycles.', 'Bipolar swings equally above and below the value you set; off, it moves one way, upward. Invert turns the shape upside down.', 'Rate: free from 0.01 to 500 Hz, with Fine (in semitones) and Keytrack, which raises the rate with higher notes. Tempo sync locks the cycle to the tempo instead: 32 bars down to 1/64 notes, with dotted and triplet lengths. Reset on note starts the cycle again on every note. Phase sets where the cycle starts.', 'Gain scales the whole LFO; Random gain gives every cycle a different height. Envelope fades the LFO in and out with the keys: Delay, Attack, Decay, Sustain and Release. High-pass and Low-pass smooth the result (Off at 0).', 'Destinations: choose + Add destination. The list holds the same parameters as the timeline lanes, for the global settings and all four layers. Each source drives up to eight destinations, each with its own amount from -100% to +100% of that control\'s range; a negative amount moves it the other way. Double-tap an amount to set it to 0.', 'Sources add to the value you set (and to any timeline automation) inside the sound engine, so the slider on screen stays where you put it. All their settings are saved with the preset.']],
     ['Envelopes, breakpoints and MIDI sources', ['Under the LFOs in the Mod tab are 6 envelopes, 2 breakpoint envelopes and 9 MIDI sources. Each drives up to eight destinations, in the same way as an LFO.', 'Envelopes: Attack, Decay, Sustain and Release, with a Linear, Log (fast) or Exp (slow) curve. They play with the keys, on screen, from MIDI or from the arpeggiator: every note starts them again, and letting go of the keys releases them.', 'Breakpoints: draw your own shape. Tap the box to add a point (up to 16), drag a point to move it, double-tap a point to remove it. Length is in beats with Tempo sync, otherwise in seconds. Loop repeats the shape; with Loop off it plays once and holds the last point. Reset on note starts it again with every note.', 'MIDI sources turn a MIDI control into a modulation source: Pitch wheel, Mod wheel, Velocity, Channel pressure (aftertouch), Keytracking (the note played, centred on middle C) or any MIDI CC by number. Smooth glides between values, Amp scales the result (negative flips it) and DC adds a fixed offset.']],
     ['MIDI controllers', ['Any knob, fader or pedal that sends MIDI control change (CC) messages can drive any parameter. There are three ways to map one.', 'MIDI learn: long-press or right-click a control, choose MIDI learn, then move the knob.', 'Mod tab > MIDI controllers > Learn: choose the parameter in the list, press Learn, then move the knob.', 'Mod tab > MIDI controllers > Map: type the CC number, choose the parameter and press Map. This works without the hardware connected.', 'Mappings are listed in the Mod tab, where each can be removed. Starter map loads the set below, replacing any mapping that uses the same CC numbers. The MIDI map belongs to the app, not to a preset, so it stays the same when you change presets.', 'MIDI notes play the keyboard on any channel. In a host app such as AUM, MIDI comes from the host; in Vektur Sonic on its own, every connected MIDI device (USB, Bluetooth or network) is heard.', 'Program change: a MIDI program change message picks a step of the Program chain (program 1 = step 1), or, with no chain, a preset from the bank in the order of the Presets window.',
       function () { var o = []; Object.keys(MIDI_DEFAULT).forEach(function (c) { o.push('CC ' + c + ' ' + PARAMS[MIDI_DEFAULT[c]].name); }); return 'Starter map: ' + o.join(' · ') + '.'; },
@@ -9577,7 +9644,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     ['Pitch bend and mod wheel', ['Two wheels sit to the left of the on-screen keyboard. Bend moves the pitch of every layer that follows the keys, over Bend range semitones (Global), and springs back to the middle when you let go. Mod stays where you leave it.', 'A MIDI pitch-bend wheel moves Bend, and MIDI CC 1 (the mod wheel on most keyboards) moves Mod, in the app and in both plug-ins.', 'Neither wheel does anything else on its own: pick Mod wheel or Pitch bend as the source of a Route (Global > Audio react and routes) to make it move an effect setting or a layer\'s rotation or position. Routes from the wheels work with Audio react off.']],
     ['Arpeggiator', ['Global > Arpeggiator plays the keys you hold one at a time, in time with the tempo. It drives every layer that is not playing its own piano roll. Hold keys on screen, on a MIDI keyboard or from the host.', 'Pattern: Up, Down, Up and down, Down and up, Up and down with both ends played twice, Random, As played (the order you pressed them), Converge (outside in), Diverge (inside out), and Low or High note between each.', 'Rate: 1/32 to one bar, including triplets and dotted notes. Octaves: 1 to 4, going up, down or both ways.', 'Gate: how long each note sounds. Swing: delays every second step. Repeats: plays each step 2, 3 or 4 times quickly. Rests: skips steps at random, the same ones on every pass. Steps: restarts the pattern after that many notes (0 plays the whole pattern).', 'Latch: the pattern keeps playing after you let go, until you play a new chord. Retrigger: every note restarts the envelopes; off, only the first of each group of repeats does.']],
     ['Voice: glide, tuning and velocity', ['Global > Voice sets how the keyboard pitch moves and how every layer is tuned.', 'Glide slides the pitch from one note to the next over the time you set. With Glide only legato it only slides when you play a new key while still holding the last one; otherwise it jumps. Legato keeps the envelopes running when you play over a held key, so only the pitch changes.', 'Tune (cents), Octave, Harmonic (whole-number multiples of the frequency, for overtones) and Master rate change the pitch of every layer at once.', 'Velocity: how much softer key presses turn the level down. Curve: Linear, Log (the envelope opens quickly) or Exp (it opens slowly and swells).', 'Pitch from tempo: every layer\'s frequency comes from the tempo times Tempo ×, so the picture stays locked to the beat whatever the tempo.']],
-    ['Output: feedback, stereo and clipping', ['Global > Output works on the final X and Y signal, after every layer is mixed.', 'Feedback sends the output back into itself through a High-pass and a Low-pass filter: low settings thicken the line, high settings leave trails and echoes. Stereo: X left and Y right (normal), Swapped, Mono, Mid and side, X only or Y only. Rotate turns the whole picture.', 'Clip level limits the signal; Soft clipping rounds the edge instead of cutting it flat. DC offset X and Y move the picture. Smoothing softens sharp corners and harsh highs. Gain sets the final level.', 'Far side dim draws the far side of 3D shapes dimmer on the scope, so depth reads at a glance. It changes the picture only, not the sound.']],
+    ['Output: feedback, stereo and clipping', ['Global > Output works on the final X and Y signal, after every layer is mixed.', 'Feedback sends the output back into itself through a High-pass and a Low-pass filter: low settings thicken the line, high settings leave trails and echoes. Stereo: X left and Y right (normal), Swapped, Mono, Mid and side, X only or Y only. Rotate turns the whole picture.', 'Clip level limits the signal; Soft clipping rounds the edge instead of cutting it flat. DC offset X and Y move the picture. Smoothing softens sharp corners and harsh highs. Gain sets the final level.', 'Far side dim draws the far side of 3D shapes dimmer on the scope, so depth reads at a glance. It changes the picture only, not the sound. Dim low-pass smooths the dimming; Dim high-pass dims only where the depth is changing quickly (Off at its end).', 'Oversampling (Off, 2× or 4×) draws each shape at 2 or 4 points per sample and filters the result back down, which removes much of the harsh, out-of-tune aliasing that sharp corners and jumps make at high pitches. It costs 2 or 4 times the drawing work.']],
     ['Spiral engine and Radar engine', ['Two scripts in Code > Library (Fractals, attractors and warps), each with a preset under Presets > Spirals. Scripts can now have up to 24 sliders.', 'Spiral engine: density (with Snap to whole turns), size, sharpness and its curve, morph between rings, a log spiral and a flower, 3D tilts and depth. Phase, Morph, the tilts, Rotate and the start point each have their own spin speed. Bounce draws out and back in. Size pulse swells it in time with the beat.', 'Radar engine: spokes, laps and direction, flat disc or cylinder, sharpness, bend, inner and outer length and depth, protrude (with an extra up-and-down amount), and Ratio, which bunches the drawing toward the centre or the rim. Return chooses how the beam gets back to the centre. Ring cut lifts the pen between spokes, Phase invert draws every other spoke inward, Spiral layout turns the fan into a spiral, and Tunnel invert turns the depth inside out.']]
   ];
   /* ---------- guided tour: a walk round the screen for a first-time user ----------

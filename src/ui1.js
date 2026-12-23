@@ -12,7 +12,9 @@
       else if (k.slice(0, 2) === 'on') e.addEventListener(k.slice(2), v);
       else if (v !== false && v != null) e.setAttribute(k, v === true ? '' : v);
     }
-    for (var i = 2; i < arguments.length; i++) { var c = arguments[i]; if (Array.isArray(c)) c.forEach(function (x) { if (x != null) e.append(x); }); else if (c != null) e.append(c); }
+    /* children may be nested lists at any depth (the user guide builds them that way) */
+    var add = function (c) { if (Array.isArray(c)) c.forEach(add); else if (c != null) e.append(c); };
+    for (var i = 2; i < arguments.length; i++) add(arguments[i]);
     return e;
   }
   function rc(el) { var k = []; [].slice.call(arguments, 1).forEach(function (x) { if (Array.isArray(x)) x.forEach(function (y) { if (y != null) k.push(y); }); else if (x != null) k.push(x); }); el.replaceChildren.apply(el, k); }
@@ -100,6 +102,9 @@
   P(533, 'out.gain', 'Output gain', 0.1, 4, 1, { dec: 2, unit: '×', short: 'Gain' });
   P(534, 'out.smooth', 'Smoothing', 0, 1, 0, { pct: 1, short: 'Smoothing' });
   P(535, 'scope.depthShade', 'Far side dim', 0, 1, 0, { pct: 1, short: 'Depth darkness' });
+  P(536, 'out.oversampling', 'Oversampling', 0, 2, 0, { disc: 1, dec: 0, short: 'Oversampling' });
+  P(537, 'scope.dimLowPass', 'Far side dim low-pass', 1, 20000, 20000, { unit: ' Hz', log: 1, dec: 0, short: 'Dim low-pass' });
+  P(538, 'scope.dimHighPass', 'Far side dim high-pass', 0, 2000, 0, { unit: ' Hz', dec: 0, short: 'Dim high-pass' });
   /* script sliders 17 to 24 of each layer live at 540 + layer * 8 (the layer block has room for 16) */
   for (var xl0 = 0; xl0 < 4; xl0++) for (var xs0 = 0; xs0 < 8; xs0++) P(540 + xl0 * 8 + xs0, 'layer' + (xl0 + 1) + '.script' + (17 + xs0), 'L' + (xl0 + 1) + ' Script slider ' + (17 + xs0), 0, 1, 0.5, { short: 'Script slider ' + (17 + xs0), layer: xl0, script: 16 + xs0 });
   for (var rm0 = 0; rm0 < 6; rm0++) {
@@ -233,7 +238,7 @@
     var o = lfo0(i); if (!q || typeof q !== 'object') return o;
     var num = function (v, d, a, b) { v = +v; return isFinite(v) ? clamp(v, a, b) : d; };
     o.on = !!q.on; o.shape = clamp(Math.round(+q.shape) || 0, 0, LFO_SHAPES.length - 1); o.bi = q.bi === undefined ? o.bi : !!q.bi; o.inv = !!q.inv; o.sync = q.sync === undefined ? o.sync : !!q.sync;
-    o.hz = clamp(+q.hz || 1, 0.01, 30); o.div = clamp(Math.round(+q.div) || 0, 0, LFO_DIV.length - 1); o.phase = num(q.phase, 0, 0, 1); o.fine = num(q.fine, 0, -12, 12); o.kt = num(q.kt, 0, 0, 1);
+    o.hz = clamp(+q.hz || 1, 0.01, 500); o.div = clamp(Math.round(+q.div) || 0, 0, LFO_DIV.length - 1); o.phase = num(q.phase, 0, 0, 1); o.fine = num(q.fine, 0, -12, 12); o.kt = num(q.kt, 0, 0, 1);
     o.gain = num(q.gain, 1, 0, 2); o.rgain = num(q.rgain, 0, 0, 1); o.reset = q.reset === undefined ? o.reset : !!q.reset; o.env = !!q.env;
     o.dly = num(q.dly, o.dly, 0, 8); o.att = num(q.att, o.att, 0, 8); o.dec = num(q.dec, o.dec, 0.002, 8); o.sus = num(q.sus, o.sus, 0, 1); o.rel = num(q.rel, o.rel, 0.002, 8); o.curve = clamp(Math.round(+q.curve) || 0, 0, 2);
     o.hp = num(q.hp, 0, 0, 20); o.lp = num(q.lp, 0, 0, 50); o.len = num(q.len, o.len, 0.05, 64); o.loop = q.loop === undefined ? true : !!q.loop;

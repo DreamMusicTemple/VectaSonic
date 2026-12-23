@@ -313,3 +313,7 @@ html[data-theme="synthwave"] { --bg: #0D0812; --panel-rgb: 23, 14, 30; --line: #
 .bped path { fill: none; stroke: var(--acc); stroke-width: 1.5; vector-effect: non-scaling-stroke; }
 .bped line { stroke: var(--line); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .bped circle { fill: var(--acc); }
+
+/* the ? beside a section title, and the guide entry it opens */
+.sec .help { margin-left: auto; min-width: 28px; min-height: 26px; padding: 0 8px; border-radius: 13px; }
+.man-sub.flash { outline: 2px solid var(--acc); outline-offset: 4px; transition: outline-color 1.5s; }

@@ -47,7 +47,7 @@ function fresh() { e = new Engine(48000); e.post = (m) => { if (m.t === 'script'
 let sig = null, sigN = 0; const IL = new Float32Array(128), IR = new Float32Array(128);
 function setSig(a, f1, f2) { sig = a > 0 ? [a, f1, f2] : null; cmds.push(`sig ${a} ${f1} ${f2}`); }
 function run(label, blocks) { const start = out.length; for (let k = 0; k < blocks; k++) { if (sig) { for (let q = 0; q < 128; q++, sigN++) { IL[q] = Math.fround(sig[0] * Math.sin(6.283185307179586 * sig[1] * sigN / 48000)); IR[q] = Math.fround(sig[0] * Math.sin(6.283185307179586 * sig[2] * sigN / 48000)); } e.process(A, B, 128, IL, IR); } else e.process(A, B, 128); out.push(Float32Array.from(A), Float32Array.from(B)); } cmds.push('run ' + blocks); segs.push({ label, start, n: blocks * 2 }); }
-function base(extra) { const Q = new Float32Array(600); Q[0] = 0.8; Q[1] = 120; Q[517] = 1; Q[521] = 1; Q[523] = 32; Q[525] = 5; Q[526] = 20000; Q[530] = 1; Q[533] = 1; for (let l = 0; l < 4; l++) { const b = 100 + l * 100; Q[b] = 0.8; Q[b + 1] = [110, 165, 55, 82.5][l]; Q[b + 3] = 512; Q[b + 10] = Q[b + 11] = Q[b + 12] = 1; Q[b + 16] = l ? 1 : 0; Q[b + 18] = 1; Q[b + 19] = 1; Q[b + 77] = 0.005; Q[b + 78] = 0.2; Q[b + 79] = 1; Q[b + 80] = 0.05; Q[b + 97] = 1; for (let i = 0; i < 16; i++) Q[b + 60 + i] = 0.5; for (let s = 0; s < 8; s++) { Q[b + 21 + s * 5] = 1; Q[b + 22 + s * 5] = Q[b + 23 + s * 5] = Q[b + 24 + s * 5] = 0.5; Q[b + 89 + s] = 0.5; } } for (const k in extra || {}) Q[k] = extra[k]; return Q; }
+function base(extra) { const Q = new Float32Array(600); Q[0] = 0.8; Q[1] = 120; Q[517] = 1; Q[521] = 1; Q[523] = 32; Q[525] = 5; Q[526] = 20000; Q[530] = 1; Q[533] = 1; Q[537] = 20000; for (let l = 0; l < 4; l++) { const b = 100 + l * 100; Q[b] = 0.8; Q[b + 1] = [110, 165, 55, 82.5][l]; Q[b + 3] = 512; Q[b + 10] = Q[b + 11] = Q[b + 12] = 1; Q[b + 16] = l ? 1 : 0; Q[b + 18] = 1; Q[b + 19] = 1; Q[b + 77] = 0.005; Q[b + 78] = 0.2; Q[b + 79] = 1; Q[b + 80] = 0.05; Q[b + 97] = 1; for (let i = 0; i < 16; i++) Q[b + 60 + i] = 0.5; for (let s = 0; s < 8; s++) { Q[b + 21 + s * 5] = 1; Q[b + 22 + s * 5] = Q[b + 23 + s * 5] = Q[b + 24 + s * 5] = 0.5; Q[b + 89 + s] = 0.5; } } for (const k in extra || {}) Q[k] = extra[k]; return Q; }
 const table = (name, n) => Shapes.toTable(Shapes.lib[name].polys, n);
 
 // 1. every library script, on a text-like object and as a generator
@@ -145,6 +145,12 @@ send({ t: 'p', a: 21, v: 1, i: 1 }); send({ t: 'p', a: 22, v: 1, i: 1 }); setSig
   send({ t: 'cc', n: 74, v: 0.6 }); send({ t: 'press', v: 0.3 }); send({ t: 'p', a: 500, v: 0.7, i: 1 }); send({ t: 'p', a: 28, v: -0.5, i: 1 });
   send({ t: 'note', on: 1, n: 60, v: 0.9 }); send({ t: 'note', on: 1, n: 67, v: 0.4 }); run('mod: envelopes, breakpoints, MIDI sources under the arpeggiator', 400);
   send({ t: 'cc', n: 74, v: 0.1 }); send({ t: 'press', v: 0.9 }); run('mod: CC and pressure change', 150); send({ t: 'allNotesOff' }); run('mod: release', 120);
+}
+// oversampling 2x and 4x, far side dim with its filters, fast LFOs (worked in 32, 16 and 8 sample pieces)
+for (const [os, lp, hp, hz] of [[1, 20000, 0, 25], [2, 300, 0, 90], [1, 50, 40, 220], [2, 20000, 120, 480]]) {
+  fresh(); send({ t: 'all', buf: base({ 536: os, 535: 0.8, 537: lp, 538: hp, 104: 0.3, 105: 0.2, 110: 1.2 }) }); send({ t: 'tab', l: 0, buf: table('Cube', 512), n: 512 });
+  send({ t: 'lfo', i: 2, on: 1, shape: 0, hz, dests: [{ a: 109, amt: 0.2, min: -180, max: 180 }, { a: 104, amt: 0.1, min: -1, max: 1 }] });
+  run('oversampling ' + os + ', dim filters ' + lp + '/' + hp + ', LFO ' + hz + ' Hz', 200);
 }
 // stage 3: voice (glide, legato, velocity, curves, tune, octave, harmonic, master rate, tempo lock), output chain, depth darkness, 24 sliders
 fresh(); send({ t: 'all', buf: base({ 6: 1, 513: 0.08, 515: 23, 516: 1, 517: 3, 519: 0.7, 520: 1, 521: 0.8 }) }); send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 });

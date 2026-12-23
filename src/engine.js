@@ -455,6 +455,11 @@ function VSEngineFactory() {
     o.src = num(m.src, 0) | 0; o.ccn = Math.max(0, Math.min(127, num(m.cc, 1) | 0)); o.smooth = Math.max(0, num(m.smooth, 0)); o.amp = num(m.amp, 1); o.dc = num(m.dc, 0);
     o.dests = (m.dests || []).slice(0, 8);
   }
+  /* oversampling filter: two low-pass sections (Butterworth, 4th order) at cutoff f (a fraction of the oversampled rate) */
+  function osCoef(c, f) {
+    const QS = [0.5411961001461969, 1.3065629648763766], w = TAU * f, cw = Math.cos(w), sw = Math.sin(w);
+    for (let q = 0; q < 2; q++) { const al = sw / (2 * QS[q]), a0 = 1 + al, k = q * 5; c[k] = (1 - cw) / 2 / a0; c[k + 1] = (1 - cw) / a0; c[k + 2] = (1 - cw) / 2 / a0; c[k + 3] = -2 * cw / a0; c[k + 4] = (1 - al) / a0; }
+  }
   /* soft clip: a smooth curve that reaches exactly 1 at 3 */
   function sclip(x) { return x <= -3 ? -1 : x >= 3 ? 1 : x * (27 + x * x) / (27 + 9 * x * x); }
   function ihash(n) { let h = (n | 0) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0; h = (h ^ (h >>> 16)) >>> 0; return h / 4294967296; }
@@ -470,6 +475,7 @@ function VSEngineFactory() {
       /* modulation sources: 0-7 LFOs, 8-13 envelopes (ADSR), 14-15 breakpoint envelopes, 16-24 MIDI sources */
       this.lfo = []; for (let i = 0; i < NMOD; i++) this.lfo.push(modNew(i));
       this.ntrig = 0; this.press = 0; this.cc = new Float64Array(128);
+      this.osc = new Float64Array(10); this.osKc = 1;
       this.L = [];
       for (let i = 0; i < NL; i++) this.L.push({
         tab: new Float32Array(MAXN * 4), base: new Float32Array(MAXN * 4), bn: 0, n: 0, ph: 0, cyc: 0, spin: [0, 0, 0], m: new Float32Array(9), cs: null, rg: 0, dots: 0, fade: 1, fadeT: 1, pin: false, pv: {}, errSent: false, input: false,
@@ -478,7 +484,7 @@ function VSEngineFactory() {
         xs: [], xn: 0, xmode: 0, xbeats: 4, fph: new Float32Array(8), hide: 0, jg: 1,
         inc: 0, lvl: 0, act: 1, phs: 0, tx: 0, ty: 0, tz: 0, dupN: 1, dupOff: 0, dupSpr: 1, fold: 0, drive: 1, thr: 1, fmix: 1,
         wob: 0, wobRate: 0, wobWaves: 1, crush: 0, trLen: 1, tr: 0, kal: 0, kalM: 0, tw: 0, twAx: 1, bend: 0, rip: 0, ripW: 0, ripR: 0, ripPh: 0,
-        pulse: 1, pe: 0, kp: 1, jit: 0, sm: 1, sx: 0, sy: 0, dash: 0, duty: 1, dashPh: 0, fish: 0, gin: 1, swap: 0,
+        pulse: 1, pe: 0, kp: 1, jit: 0, sm: 1, sx: 0, sy: 0, zl: 0, zh: 0, osz: new Float64Array(8), dash: 0, duty: 1, dashPh: 0, fish: 0, gin: 1, swap: 0,
         onn: 1, strA: 0, strE: 0, strS: 1, strAx: 1,
         ball: 0, ballR: 1, grid: 0, gridS: 1, flo: 0, floN: 5, floPh: 0, shx: 0, shy: 0, zN: 0, zSn: 0, zW: 1, zph: 0,
         at: [null, null, null, null], an: [0, 0, 0, 0], camWas: false,
@@ -1294,12 +1300,25 @@ function VSEngineFactory() {
       this.arpGate = !rest && inG ? 1 : 0;
     }
     /* with the arpeggiator running, a block is worked in 32-sample pieces, so its steps land within 0.7 ms */
+    /* the block is worked in smaller pieces while the arpeggiator plays (32 samples) or a fast LFO runs (32, 16 or 8
+       samples for LFOs above 20, 60 or 150 Hz), so that steps and LFO movement land on time */
     process(oL, oR, n, iL, iR) {
-      if (this.P[501] >= 0.5 && this.keys.length && n > 32) {
-        for (let o = 0; o < n; o += 32) { const m = Math.min(32, n - o); this.process1(oL.subarray(o, o + m), oR.subarray(o, o + m), m, iL ? iL.subarray(o, o + m) : iL, iR ? iR.subarray(o, o + m) : iR); }
+      let cs = this.P[501] >= 0.5 && this.keys.length ? 32 : 0;
+      const fh = this.fastHz(); if (fh > 20) { const c = fh > 150 ? 8 : fh > 60 ? 16 : 32; if (!cs || c < cs) cs = c; }
+      if (cs && n > cs) {
+        for (let o = 0; o < n; o += cs) { const m = Math.min(cs, n - o); this.process1(oL.subarray(o, o + m), oR.subarray(o, o + m), m, iL ? iL.subarray(o, o + m) : iL, iR ? iR.subarray(o, o + m) : iR); }
         return;
       }
       this.process1(oL, oR, n, iL, iR);
+    }
+    fastHz() {
+      let f = 0;
+      for (let i = 0; i < 8; i++) {
+        const q = this.lfo[i]; if (!q.on || !q.dests.length) continue;
+        const r = q.sync ? this.P[1] / 60 / q.beats : q.hz * Math.pow(2, q.fine / 12 + q.kt * (this.gn - 60) / 12);
+        if (r > f) f = r;
+      }
+      return f;
     }
     process1(oL, oR, n, iL, iR) {
       const P = this.P, T = this.T, sr = this.sr, dt = n / sr, o = this.o, viz = this.viz, Ls = this.L;
@@ -1358,6 +1377,9 @@ function VSEngineFactory() {
       const mf = P[100 + xl * 100 + 1], mD = Math.max(4, Math.min(2000, Math.round(sr / (4 * (mf > 1 ? mf : 1)))));
       /* Output (globals 524 to 534): feedback through high- and low-pass filters, stereo mode, rotate, DC offset,
          soft or hard clipping at Clip level, smoothing, then gain */
+      const osK = Math.round(P[536]) >= 2 ? 4 : Math.round(P[536]) >= 1 ? 2 : 1;
+      if (osK > 1 && osK !== this.osKc) { this.osKc = osK; osCoef(this.osc, 0.42 / osK); for (let l = 0; l < NL; l++) Ls[l].osz.fill(0); } else if (osK === 1) this.osKc = 1;
+      const zdf = P[535] > 0 && (P[537] < 19999 || P[538] > 0), zla = P[537] < 19999 ? 1 - Math.exp(-TAU * P[537] / sr) : 1, zha = P[538] > 0 ? 1 - Math.exp(-TAU * P[538] / sr) : 0;
       const fbA = P[524], ah = 1 - Math.exp(-TAU * P[525] / sr), al = 1 - Math.exp(-TAU * P[526] / sr);
       const stm = Math.round(P[527]), rot = P[528] * Math.PI / 180, rc = Math.cos(rot), rs = Math.sin(rot);
       const scl = P[529] >= 0.5, cl = P[530], dcx = P[531], dcy = P[532], og = P[533], smk = 1 - P[534] * 0.98;
@@ -1392,9 +1414,33 @@ function VSEngineFactory() {
             L.ph += L.inc; if (L.ph >= 1) { L.ph -= Math.floor(L.ph); L.cyc++; }
             this.xf(L, L.swap ? b2 : a, L.swap ? a : b2, xm === 3 && !tin ? (a + b2) * 0.5 * P[74] : 0, L.ph, t, 0); x = o[0]; y = o[1]; on = true;
           } else if (L.n > 0) {
+            const p0 = L.ph;
             if (L.pe !== 0) { L.ph += L.inc * Math.exp(L.pe * 0.057762265046662105); L.pe *= L.kp; if (L.pe < 0.001 && L.pe > -0.001) L.pe = 0; } else L.ph += L.inc;
+            const dph = L.ph - p0;
             if (L.ph >= 1) { L.ph -= Math.floor(L.ph); L.cyc++; }
-            this.pt(L, L.ph, t); x = o[0]; y = o[1]; bl = o[2];
+            if (osK > 1) {
+              /* Oversampling (global 536): the shape is read at 2 or 4 points within this sample and averaged, which
+                 takes the edge off the high harmonics that sharp corners and jumps would otherwise fold down */
+              const z = L.osz, c = this.osc; let fx = 0, fy = 0;
+              for (let j = 1; j <= osK; j++) {
+                let u = p0 + dph * j / osK; u -= Math.floor(u); this.pt(L, u, t);
+                let vx = o[0], vy = o[1];
+                for (let q = 0; q < 2; q++) {   /* two low-pass sections (4th order Butterworth) at the oversampled rate */
+                  const k = q * 5, zq = q * 4;
+                  const ox = c[k] * vx + z[zq]; z[zq] = c[k + 1] * vx - c[k + 3] * ox + z[zq + 1]; z[zq + 1] = c[k + 2] * vx - c[k + 4] * ox; vx = ox;
+                  const oy = c[k] * vy + z[zq + 2]; z[zq + 2] = c[k + 1] * vy - c[k + 3] * oy + z[zq + 3]; z[zq + 3] = c[k + 2] * vy - c[k + 4] * oy; vy = oy;
+                }
+                fx = vx; fy = vy;
+              }
+              x = fx; y = fy; bl = o[2];
+            } else { this.pt(L, L.ph, t); x = o[0]; y = o[1]; bl = o[2]; }
+            /* Far side dim filters (globals 537 low-pass, 538 high-pass) on each layer's dimming */
+            if (zdf && bl <= 0) {
+              const d0 = bl < 0 ? -bl : 0;
+              L.zl += (d0 - L.zl) * zla; let d = L.zl;
+              if (zha > 0) { L.zh += (d - L.zh) * zha; d -= L.zh; if (d < 0) d = 0; }
+              bl = d > 0.001 ? -(d > 0.95 ? 0.95 : d) : 0;
+            }
             if (L.phs > 0.0005) { let u2 = L.ph + L.phs; u2 -= Math.floor(u2); this.pt(L, u2, t); y = o[1]; }
             on = true;
           }

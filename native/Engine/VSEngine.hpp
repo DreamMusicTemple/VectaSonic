@@ -43,7 +43,7 @@ struct Layer {
     std::vector<std::unique_ptr<Script>> xs; int xn = 0, xmode = 0; double xbeats = 4; float fph[8] = { 0 }; int hide = 0; double jg = 1;
     double inc = 0, lvl = 0; int act = 1; double phs = 0, tx = 0, ty = 0, tz = 0; int dupN = 1; double dupOff = 0, dupSpr = 1; int fold = 0; double drive = 1, thr = 1, fmix = 1;
     double wob = 0, wobRate = 0, wobWaves = 1; int crush = 0; double trLen = 1, tr = 0; int kal = 0, kalM = 0; double tw = 0; int twAx = 1; double bend = 0, rip = 0, ripW = 0, ripPh = 0;
-    double pulse = 1, jit = 0, sm = 1, sx = 0, sy = 0; int dash = 0; double duty = 1, dashPh = 0, fish = 0, gin = 1; int swap = 0;
+    double pulse = 1, jit = 0, sm = 1, sx = 0, sy = 0, zl = 0, zh = 0, osz[8] = { 0 }; int dash = 0; double duty = 1, dashPh = 0, fish = 0, gin = 1; int swap = 0;
     int onn = 1; double strA = 0, strE = 0, strS = 1; int strAx = 1;
     double ball = 0, ballR = 1; int grid = 0; double gridS = 1, flo = 0, floN = 5, floPh = 0, shx = 0, shy = 0;
     int zN = 0; double zSn = 0, zW = 1, zph = 0;   // Zoom effect
@@ -69,6 +69,11 @@ class Engine {
 public:
     double sr;
     float P[NP], T[NP], Q[NP];
+    double osc[10] = { 0 }; int osKc = 1;
+    static void osCoef(double* c, double f) {   // oversampling filter: two Butterworth low-pass sections at cutoff f
+        static const double QS[2] = { 0.5411961001461969, 1.3065629648763766 }; const double w = TAU * f, cw = std::cos(w), sw = std::sin(w);
+        for (int q = 0; q < 2; q++) { const double al = sw / (2 * QS[q]), a0 = 1 + al; const int k = q * 5; c[k] = (1 - cw) / 2 / a0; c[k + 1] = (1 - cw) / a0; c[k + 2] = (1 - cw) / 2 / a0; c[k + 3] = -2 * cw / a0; c[k + 4] = (1 - al) / a0; }
+    }
     Lfo lfo[NMOD]; long long ntrig = 0; double press = 0, cc[128] = { 0 };
     Layer L[NL];
     float vizBuf[VB * 14]; int vi = 0;
@@ -333,8 +338,20 @@ public:
     }
     // with the arpeggiator running, a block is worked in 32-sample pieces so its steps land within 0.7 ms
     void process(float* oL, float* oR, int n, const float* iL, const float* iR) {
-        if (P[501] >= 0.5 && nkeys && n > 32) { for (int o = 0; o < n; o += 32) { const int m = std::min(32, n - o); process1(oL + o, oR + o, m, iL ? iL + o : iL, iR ? iR + o : iR); } return; }
+        // smaller pieces while the arpeggiator plays (32) or a fast LFO runs (32, 16 or 8 samples above 20, 60, 150 Hz)
+        int cs = P[501] >= 0.5 && nkeys ? 32 : 0;
+        const double fh = fastHz(); if (fh > 20) { const int c = fh > 150 ? 8 : fh > 60 ? 16 : 32; if (!cs || c < cs) cs = c; }
+        if (cs && n > cs) { for (int o = 0; o < n; o += cs) { const int m = std::min(cs, n - o); process1(oL + o, oR + o, m, iL ? iL + o : iL, iR ? iR + o : iR); } return; }
         process1(oL, oR, n, iL, iR);
+    }
+    double fastHz() const {
+        double f = 0;
+        for (int i = 0; i < 8; i++) {
+            const Lfo& q = lfo[i]; if (!q.on || !q.nd) continue;
+            const double r = q.sync ? (double)P[1] / 60 / q.beats : q.hz * std::pow(2.0, q.fine / 12 + q.kt * (gn - 60) / 12);
+            if (r > f) f = r;
+        }
+        return f;
     }
     void process1(float* oL, float* oR, int n, const float* iL, const float* iR) {
         const double dt = n / sr, k = 1 - std::exp(-dt / 0.02);
@@ -389,6 +406,9 @@ public:
         // mono input (left = right): Y becomes the same sound a quarter cycle of the drawing layer's frequency later
         const double mf = P[100 + xl * 100 + 1]; const int mD = std::max(4, std::min(2000, (int)jsRound(sr / (4 * (mf > 1 ? mf : 1)))));
         // Output (globals 524 to 534): feedback, stereo mode, rotate, DC offset, clipping, smoothing, gain
+        const int osK = jsRound(P[536]) >= 2 ? 4 : jsRound(P[536]) >= 1 ? 2 : 1;
+        if (osK > 1 && osK != osKc) { osKc = osK; osCoef(osc, 0.42 / osK); for (int l = 0; l < NL; l++) std::fill(L[l].osz, L[l].osz + 8, 0.0); } else if (osK == 1) osKc = 1;
+        const bool zdf = P[535] > 0 && (P[537] < 19999 || P[538] > 0); const double zla = P[537] < 19999 ? 1 - std::exp(-TAU * (double)P[537] / sr) : 1, zha = P[538] > 0 ? 1 - std::exp(-TAU * (double)P[538] / sr) : 0;
         const double fbA = P[524], ah = 1 - std::exp(-TAU * (double)P[525] / sr), al = 1 - std::exp(-TAU * (double)P[526] / sr);
         const int stm = (int)jsRound(P[527]); const double rot = (double)P[528] * M_PI / 180, rc = std::cos(rot), rs = std::sin(rot);
         const bool scl = P[529] >= 0.5; const double cl = P[530], dcx = P[531], dcy = P[532], og = P[533], smk = 1 - (double)P[534] * 0.98;
@@ -421,9 +441,30 @@ public:
                     y.ph += y.inc; if (y.ph >= 1) { y.ph -= std::floor(y.ph); y.cyc++; }
                     xf(y, y.swap ? b2 : a, y.swap ? a : b2, xm == 3 && !tin ? (a + b2) * 0.5 * P[74] : 0, y.ph, t, 0); x = o[0]; yy = o[1]; on = true;
                 } else if (y.n > 0) {
+                    const double p0 = y.ph;
                     if (y.pe != 0) { y.ph += y.inc * std::exp(y.pe * 0.057762265046662105); y.pe *= y.kp; if (y.pe < 0.001 && y.pe > -0.001) y.pe = 0; } else y.ph += y.inc;
+                    const double dph = y.ph - p0;
                     if (y.ph >= 1) { y.ph -= std::floor(y.ph); y.cyc++; }
-                    pt(y, y.ph, t); x = o[0]; yy = o[1]; bl = o[2];
+                    if (osK > 1) {   // Oversampling (global 536): read the shape at 2 or 4 points in this sample and average
+                        double* z = y.osz; const double* c = osc; double fx = 0, fy = 0;
+                        for (int j = 1; j <= osK; j++) {
+                            double u = p0 + dph * j / osK; u -= std::floor(u); pt(y, u, t);
+                            double vx = o[0], vy = o[1];
+                            for (int q = 0; q < 2; q++) {   // two low-pass sections (4th order Butterworth) at the oversampled rate
+                                const int k = q * 5, zq = q * 4;
+                                const double ox = c[k] * vx + z[zq]; z[zq] = c[k + 1] * vx - c[k + 3] * ox + z[zq + 1]; z[zq + 1] = c[k + 2] * vx - c[k + 4] * ox; vx = ox;
+                                const double oy = c[k] * vy + z[zq + 2]; z[zq + 2] = c[k + 1] * vy - c[k + 3] * oy + z[zq + 3]; z[zq + 3] = c[k + 2] * vy - c[k + 4] * oy; vy = oy;
+                            }
+                            fx = vx; fy = vy;
+                        }
+                        x = fx; yy = fy; bl = o[2];
+                    } else { pt(y, y.ph, t); x = o[0]; yy = o[1]; bl = o[2]; }
+                    if (zdf && bl <= 0) {   // Far side dim filters (537 low-pass, 538 high-pass)
+                        const double d0 = bl < 0 ? -bl : 0;
+                        y.zl += (d0 - y.zl) * zla; double d = y.zl;
+                        if (zha > 0) { y.zh += (d - y.zh) * zha; d -= y.zh; if (d < 0) d = 0; }
+                        bl = d > 0.001 ? -(d > 0.95 ? 0.95 : d) : 0;
+                    }
                     if (y.phs > 0.0005) { double u2 = y.ph + y.phs; u2 -= std::floor(u2); pt(y, u2, t); yy = o[1]; }
                     on = true;
                 }
