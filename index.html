@@ -666,7 +666,7 @@ function VSEngineFactory() {
       return () => { e(); return false; };
     }
     function addSlider(name, a, b, d, t, kind) {
-      if (sliders.length >= 16) err('at most 16 sliders per script', t);
+      if (sliders.length >= 24) err('at most 24 sliders per script', t);
       if (!(b > a)) b = a + 1;
       d = d < a ? a : d > b ? b : d;
       const g = G.length; G.push(d); gmap.set(name, g); if (kind === 1) gint.add(g);
@@ -777,6 +777,8 @@ function VSEngineFactory() {
   const LOOPN = [0, 1, 2, 4, 8, 16, 32];
   /* knight moves, and an integer hash that gives the same numbers in the C++ engine */
   const KF = [1, 2, 2, 1, -1, -2, -2, -1], KR = [2, 1, -1, -2, -2, -1, 1, 2];
+  /* soft clip: a smooth curve that reaches exactly 1 at 3 */
+  function sclip(x) { return x <= -3 ? -1 : x >= 3 ? 1 : x * (27 + x * x) / (27 + 9 * x * x); }
   function ihash(n) { let h = (n | 0) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0; h = (h ^ (h >>> 16)) >>> 0; return h / 4294967296; }
   /* Layer block (base 100 + 100 * layer): 0 level, 1 freq, 2 phase, 3 points, 4-6 translate, 7-9 rotate, 10-12 scale,
      13-15 colour (UI only), 16 mute, 17 solo, 18 keytrack, 19 input gain, 20-59 eight effect slots (type, on, p1, p2, p3),
@@ -821,6 +823,8 @@ function VSEngineFactory() {
       this.viz = new Float32Array(VB * 14); this.vi = 0;
       /* arpeggiator: keys in the order pressed, keys physically down (for Latch), the step it started on, the last step played */
       this.keys = []; this.phys = []; this.arpK0 = 0; this.arpStep = -1e9; this.arpGate = 0; this.arpSeq = [];
+      /* stage 3: glided keyboard note, velocity, output feedback / smoothing state */
+      this.gn = 60; this.glj = true; this.vel = 1; this.ecv = 0; this.fbx = 0; this.fby = 0; this.fh1 = 0; this.fh2 = 0; this.so1 = 0; this.so2 = 0;
       this.time = 0; this.beat = 0; this.note = 60; this.held = 0; this.mx = 0; this.my = 0; this.regen = 0;
       this.lv = new Float32Array(NL); this.chain = [];
       /* external input (Vektur Vortex): a ring of samples sent from the page, and the auto-detect state */
@@ -900,7 +904,7 @@ function VSEngineFactory() {
         /* per-layer sequenced notes: while a layer is sequenced it sounds only during its notes */
         case 'lnote': L.seq = true; if (m.on) { L.note = m.n; L.held = 1; L.st = 0; L.pe = this.P[198 + m.l * 100]; } else L.held = 0; break;
         case 'lseq': L.seq = !!m.on; if (!L.seq) L.held = 0; break;
-        case 'note': if (m.on) this.noteOn(m.n); else this.noteOff(m.n); break;
+        case 'note': if (m.on) this.noteOn(m.n, typeof m.v === 'number' ? m.v : 1); else this.noteOff(m.n); break;
         case 'allNotesOff': this.held = 0; this.keys.length = 0; this.phys.length = 0; break;
         case 'env': this.mx = m.x; this.my = m.y; break;
         case 'trackBegin': { const n = Math.max(0, Math.min(48000 * 60 * 12, m.n | 0)); this.trN = 0; this.trL = n ? new Float32Array(n) : null; this.trR = n ? new Float32Array(n) : null; this.trSr = m.sr > 0 ? m.sr : 48000; if (n) this.trN = n; break; }
@@ -1009,7 +1013,7 @@ function VSEngineFactory() {
           for (let i = 0; i < c.sliders.length; i++) {
             const sl = c.sliders[i];
             if (c.camp) { const v = i < 6 ? P[15 + i] : sl.def; c.setSlider(i, v < sl.min ? sl.min : v > sl.max ? sl.max : v); }
-            else if (main && !L.pin) c.setSlider(i, sl.min + (sl.max - sl.min) * P[b + 60 + i]);
+            else if (main && !L.pin) c.setSlider(i, sl.min + (sl.max - sl.min) * P[i < 16 ? b + 60 + i : 540 + li * 8 + i - 16]);
             else { const pv = (main ? L.pv : c.own)[sl.name]; c.setSlider(i, typeof pv === 'number' && isFinite(pv) ? Math.min(sl.max, Math.max(sl.min, pv)) : sl.def); }
           }
           env.mkT = -1; c.frame();
@@ -1055,14 +1059,18 @@ function VSEngineFactory() {
     setup(L, b, dt, anySolo) {
       const P = this.P, D = Math.PI / 180, time = this.time;
       /* the keyboard (with the pitch-bend wheel, global 28, over a range of global 29 semitones) sets the pitch of layers that follow it */
-      L.inc = P[b + 1] * (P[b + 18] >= 0.5 ? Math.pow(2, ((L.seq ? L.note : this.note) - 60 + P[28] * P[29]) / 12) : 1) / this.sr;
+      /* Voice: Tempo lock (522) takes the frequency from the tempo times Tempo multiply (523); Master rate (521),
+         Harmonic (517), Octave (516) and Tune in cents (515) scale every layer */
+      const f0 = P[522] >= 0.5 ? P[1] / 60 * P[523] : P[b + 1];
+      const pm = P[521] * Math.round(P[517]) * Math.pow(2, Math.round(P[516]) + P[515] / 1200);
+      L.inc = f0 * pm * (P[b + 18] >= 0.5 ? Math.pow(2, ((L.seq ? L.note : this.gn) - 60 + P[28] * P[29]) / 12) : 1) / this.sr;
       /* pitch envelope: each note starts Pitch drop semitones away (98) and glides home over Pitch time (99); drums get their thump from this */
       L.kp = Math.exp(-4 / (this.sr * Math.max(0.001, P[b + 99])));
       /* envelope: gated by the layer's piano-roll notes, or by the keyboard when 'sound only while a key is held' is on; otherwise always open */
       L.gt = L.seq ? L.held : P[501] >= 0.5 ? this.arpGate : P[6] >= 0.5 ? (this.held > 0 ? 1 : 0) : 1;
       L.ka = 1 / (Math.max(0.0005, P[b + 77]) * this.sr); L.kd = 1 - Math.exp(-4 / (this.sr * Math.max(0.002, P[b + 78])));
       L.kr = 1 - Math.exp(-4 / (this.sr * Math.max(0.002, P[b + 80]))); L.sus = P[b + 79];
-      L.lvl = P[b]; L.phs = P[b + 2] / 360; L.gin = P[b + 19]; L.swap = P[b + 76] >= 0.5 ? 1 : 0;
+      L.lvl = P[b] * (L.seq ? 1 : 1 - P[519] * (1 - this.vel)); L.phs = P[b + 2] / 360; L.gin = P[b + 19]; L.swap = P[b + 76] >= 0.5 ? 1 : 0;
       L.act = P[b + 16] >= 0.5 ? 0 : anySolo ? (P[b + 17] >= 0.5 ? 1 : 0) : 1;
       L.tx = P[b + 4]; L.ty = P[b + 5]; L.tz = P[b + 6];
       L.dupN = 1; L.dupOff = 0; L.dupSpr = 1; L.fold = 0; L.wob = 0; L.crush = 0; L.trLen = 1;
@@ -1421,6 +1429,8 @@ function VSEngineFactory() {
       if (L.crush) { X = Math.round(X * L.crush) / L.crush; Y = Math.round(Y * L.crush) / L.crush; }
       if (L.jit > 0) { X += (Math.random() - 0.5) * L.jit; Y += (Math.random() - 0.5) * L.jit; }
       if (L.dash > 0 && bl < 2) { let d = u * L.dash + L.dashPh; d -= Math.floor(d); if (d > L.duty) bl = 1; }
+      /* Depth darkness (global 535): the far side of a 3D shape is drawn dimmer; a negative blank value carries the dimming to the scope */
+      if (bl === 0 && this.P[535] > 0) { let d = (1 - Z) * 0.5 * this.P[535]; d = d > 0.95 ? 0.95 : d; if (d > 0.001) bl = -d; }
       const o = this.o; o[0] = X; o[1] = Y; o[2] = bl;
     }
     /* Audio react (globals 66 to 98): the input is split into low, mid and high bands; each band's loudness (and the
@@ -1461,14 +1471,18 @@ function VSEngineFactory() {
         else if (tg <= 39) { const fs = (tg - 8) >> 2, pi = (tg - 8) & 3, a = pi < 3 ? b + 20 + fs * 5 + 2 + pi : b + 89 + fs; P[a] += v; clampP(a, 0, 1); }
       }
     }
-    noteOn(nn) {
-      const P = this.P, arp = P[501] >= 0.5;
+    noteOn(nn, vel) {
+      const P = this.P, arp = P[501] >= 0.5, was = this.phys.length;
+      this.vel = vel === undefined ? 1 : vel < 0 ? 0 : vel > 1 ? 1 : vel;
+      /* Glide (513) in Legato mode (514) only slides between overlapping keys; Legato (518) keeps the envelopes running */
+      if (P[514] >= 0.5 && was === 0) this.glj = true;
       if (arp && P[508] >= 0.5 && !this.phys.length) this.keys.length = 0;   /* Latch: a new chord replaces the held one */
       if (this.phys.indexOf(nn) < 0 && this.phys.length < 32) this.phys.push(nn);
       if (this.keys.indexOf(nn) < 0 && this.keys.length < 32) { if (!this.keys.length) { this.arpK0 = -1; this.arpStep = -1e9; } this.keys.push(nn); }
       this.held++;
       if (arp) return;
       this.note = nn;
+      if (P[518] >= 0.5 && was > 0) return;
       for (let i = 0; i < NL; i++) if (!this.L[i].seq) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; }
     }
     noteOff(nn) {
@@ -1526,6 +1540,10 @@ function VSEngineFactory() {
       for (let a = 0; a < NP; a++) { const d = T[a] - Q[a]; if (d !== 0) Q[a] = d < 1e-6 && d > -1e-6 ? T[a] : Q[a] + d * k; }
       P.set(Q);
       this.arpTick();
+      /* Glide: the keyboard note slides to each new note over Glide time (global 513) */
+      if (P[513] <= 0.0005 || this.glj) { this.gn = this.note; this.glj = false; }
+      else this.gn += (this.note - this.gn) * (1 - Math.exp(-n / (this.sr * P[513])));
+      this.ecv = Math.round(P[520]);
       for (let i = 0; i < 4; i++) {
         const o = this.lfo[i]; if (!o.on || !o.dests.length) continue;
         let ph, cyc;
@@ -1594,6 +1612,11 @@ function VSEngineFactory() {
       /* a mono input (left = right) would only draw a diagonal line; Y becomes the same sound a quarter cycle of the
          drawing layer's frequency later, so a sine draws a circle and real sounds draw loops */
       const mf = P[100 + xl * 100 + 1], mD = Math.max(4, Math.min(2000, Math.round(sr / (4 * (mf > 1 ? mf : 1)))));
+      /* Output (globals 524 to 534): feedback through high- and low-pass filters, stereo mode, rotate, DC offset,
+         soft or hard clipping at Clip level, smoothing, then gain */
+      const fbA = P[524], ah = 1 - Math.exp(-TAU * P[525] / sr), al = 1 - Math.exp(-TAU * P[526] / sr);
+      const stm = Math.round(P[527]), rot = P[528] * Math.PI / 180, rc = Math.cos(rot), rs = Math.sin(rot);
+      const scl = P[529] >= 0.5, cl = P[530], dcx = P[531], dcy = P[532], og = P[533], smk = 1 - P[534] * 0.98;
       for (let i = 0; i < n; i++) {
         const t = this.time + i / sr, vi = this.vi;
         let ea = 0, eb = 0;
@@ -1635,7 +1658,8 @@ function VSEngineFactory() {
             if (L.gt) { if (L.st === 0) { L.genv += L.ka; if (L.genv >= 1) { L.genv = 1; L.st = 1; } } else L.genv += (L.sus - L.genv) * L.kd; }
             else { L.st = 0; L.genv += (0 - L.genv) * L.kr; }
             L.jg += ((L.hide ? 0 : 1) - L.jg) * 0.03;
-            const g = L.lvl * master * L.fade * L.genv * L.jg; x *= g; y *= g;
+            const ge = this.ecv === 1 ? Math.sqrt(L.genv) : this.ecv === 2 ? L.genv * L.genv : L.genv;
+            const g = L.lvl * master * L.fade * ge * L.jg; x *= g; y *= g;
             if (L.mkOn) { const q = ((L.ph * 256) | 0) & 255; L.mk[q * 2] = x; L.mk[q * 2 + 1] = y; }
             const ms = tm[l];
             if (ms >= 0) {
@@ -1660,6 +1684,21 @@ function VSEngineFactory() {
           viz[v] = x; viz[v + VB] = y; viz[v + 2 * VB] = bl;
           if ((L.act && L.onn) || xin) { sl += x; sr2 += y; }
         }
+        if (fbA > 0) { sl += fbA * this.fbx; sr2 += fbA * this.fby; }
+        if (stm !== 0) {
+          const a = sl, c = sr2;
+          if (stm === 1) { sl = c; sr2 = a; } else if (stm === 2) { sl = (a + c) * 0.5; sr2 = sl; }
+          else if (stm === 3) { sl = (a + c) * 0.7071067811865476; sr2 = (a - c) * 0.7071067811865476; } else if (stm === 4) sr2 = a; else sl = c;
+        }
+        if (rot !== 0) { const a = sl; sl = a * rc - sr2 * rs; sr2 = a * rs + sr2 * rc; }
+        if (dcx !== 0) sl += dcx;
+        if (dcy !== 0) sr2 += dcy;
+        if (scl) { sl = cl * sclip(sl / cl); sr2 = cl * sclip(sr2 / cl); }
+        else { sl = sl > cl ? cl : sl < -cl ? -cl : sl; sr2 = sr2 > cl ? cl : sr2 < -cl ? -cl : sr2; }
+        if (smk < 1) { this.so1 += (sl - this.so1) * smk; this.so2 += (sr2 - this.so2) * smk; sl = this.so1; sr2 = this.so2; } else { this.so1 = sl; this.so2 = sr2; }
+        if (fbA > 0) { this.fh1 += (sl - this.fh1) * ah; this.fh2 += (sr2 - this.fh2) * ah; this.fbx += (sl - this.fh1 - this.fbx) * al; this.fby += (sr2 - this.fh2 - this.fby) * al; }
+        else { this.fbx = 0; this.fby = 0; this.fh1 = 0; this.fh2 = 0; }
+        if (og !== 1) { sl *= og; sr2 *= og; }
         sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2;
         viz[12 * VB + vi] = sl; viz[13 * VB + vi] = sr2;
         /* playing along: the track is heard with the layers, but the scope shows the layers */
@@ -5930,6 +5969,9 @@ vec2 point(float t) {
 // and Curve multiply sharpens that change. Morph moves the profile from even rings (0) to a widening log spiral
 // (0.5) to a flower (1). Phase turns it; Sub phase moves where each pass starts along the arm.
 // Each of Phase, Morph, Tilt X and Tilt Y has a Spin speed, in turns per second, that keeps it moving on its own.
+// Rotate turns the whole spiral in the screen; Sub spin keeps the start point travelling along the arm.
+// Bounce draws out and back in every cycle (a triangle ramp) instead of jumping back to the centre.
+// Size pulse swells the spiral Pulse rate times per beat.
 slider density(0.5, 32, 6);
 slider snap(0, 1, 0);           // 1: whole turns only
 slider phase(0, 1, 0);          // turns
@@ -5946,13 +5988,22 @@ slider tiltXSpin(-2, 2, 0);
 slider tiltY(-1, 1, 0);
 slider tiltYSpin(-2, 2, 0);
 slider zDepth(-1, 1, 0);        // the arm rises out of the screen as it widens: a cone
-float ph = 0; float mo = 0; float tx = 0; float ty = 0; float D = 6;
+slider rotate(0, 1, 0);         // turns
+slider rotateSpin(-4, 4, 0);    // turns per second
+slider subSpin(-4, 4, 0);       // turns of the start point per second
+TOGGLE(bounce);
+slider sizePulse(0, 1, 0);
+slider pulseRate(0, 8, 1);      // swells per beat
+float ph = 0; float mo = 0; float tx = 0; float ty = 0; float D = 6; float ro = 0; float sp = 0; float sz = 1;
 void frame() {
+  ro = fract(ro + rotateSpin * dt); sp = fract(sp + subSpin * dt);
+  sz = 1 - sizePulse * (0.5 - 0.5 * cos(TAU * beat * pulseRate));
   ph = fract(ph + phaseSpin * dt); mo = fract(mo + morphSpin * dt * 0.5); tx = fract(tx + tiltXSpin * dt * 0.5); ty = fract(ty + tiltYSpin * dt * 0.5);
   D = snap > 0.5 ? max(1, floor(density + 0.5)) : density;
 }
 vec3 point(float t) {
-  float u = fract(t / TAU + subPhase);
+  float u = fract(t / TAU + subPhase + sp);
+  if (bounce > 0.5) { u = u < 0.5 ? u * 2 : 2 - u * 2; }
   float m = fract(morph + mo * 2);
   m = m > 1 ? 2 - m : m;
   /* the radius along the arm: even rings, widening log spiral, or a flower */
@@ -5966,7 +6017,9 @@ vec3 point(float t) {
   float e = 1 / (1 + k * 6);      // 1 is round; toward 0 it squares off
   float c = cos(a); float s = sin(a);
   float x = sign(c) * pow(abs(c), e); float y = sign(s) * pow(abs(s), e);
-  vec3 p = vec3(x * r, y * r, (r - 0.5) * zDepth) * size;
+  vec3 p = vec3(x * r, y * r, (r - 0.5) * zDepth) * size * sz;
+  vec2 q = rot(vec2(p.x, p.y), TAU * (rotate + ro));
+  p = vec3(q.x, q.y, p.z);
   p = rotx(p, PI * (tiltX + tx * 2));
   p = roty(p, PI * (tiltY + ty * 2));
   return p;
@@ -5978,6 +6031,9 @@ vec3 point(float t) {
 // Inner and Outer set where each spoke starts and ends; Inner Z and Outer Z lift each end into depth (swap them to
 // turn the tunnel inside out). Protrude pushes the far ends outward. Return chooses how the beam gets back to the
 // centre: 0 jumps (pen lifted), 1 runs back along the spoke, 2 spirals back in, 3 draws rings only (no spokes).
+// Ratio bunches the drawing toward the centre (above 1) or the rim (below 1). Protrude Y adds to Protrude up and down only.
+// Ring cut lifts the pen between spokes or rings. Phase invert draws every other spoke inward, a zigzag with no return.
+// Spiral layout widens each spoke after the last, so the fan becomes a spiral. Tunnel invert turns the depth inside out.
 slider spokes(1, 64, 12);
 slider laps(1, 8, 1);
 slider direction(-1, 1, 1);
@@ -5994,6 +6050,12 @@ slider innerZ(-1, 1, 0);
 slider outerZ(-1, 1, 0);
 slider protrude(0, 1, 0);
 slider ret(0, 3, 0);
+slider ratio(0.25, 4, 1);
+slider protrudeY(-1, 1, 0);
+TOGGLE(ringCut);
+TOGGLE(phaseInv);
+TOGGLE(spiralLayout);
+TOGGLE(tunnelInv);
 float ph = 0; float N = 12; float R = 0;
 void frame() { ph = fract(ph + phaseSpin * dt); N = max(1, floor(spokes + 0.5)); R = floor(ret + 0.5); }
 vec2 sq(float a, float k) {
@@ -6010,17 +6072,23 @@ vec3 point(float t) {
   float a0 = TAU * (sd * i / N + phase + ph);
   float go = f; float back = 0;
   if (R > 0.5 && R < 2.5) { go = f < 0.5 ? f * 2 : 2 - f * 2; back = f < 0.5 ? 0 : 1; }
-  if (R < 0.5 && f > 0.92) { pen = 0; }
+  if (phaseInv > 0.5 && fract(i * 0.5) > 0.25) { go = 1 - go; }
+  if ((R < 0.5 && phaseInv < 0.5) || ringCut > 0.5) { if (f > 0.92) { pen = 0; } }
+  go = pow(go, ratio);
   float a = a0 + bend * go * 1.2 + (R > 1.5 && R < 2.5 && back > 0.5 ? sd * TAU * (1 - go) / N : 0);
   float r = mix(inner, outer, go);
-  if (R > 2.5) { r = mix(inner, outer, fract(i / max(1, N - 1))); a = a0 + TAU * sd * f / N; }
+  if (R > 2.5) { r = mix(inner, outer, pow(fract(i / max(1, N - 1)), ratio)); a = a0 + TAU * sd * f / N; }
+  if (spiralLayout > 0.5) { r = r * (0.25 + 0.75 * (i + go) / (N * L)); }
   float k = sharp * clamp(0.5 + 0.5 * sharpCurve * (2 * go - 1) + 0.5 * (1 - abs(sharpCurve)), 0, 1);
   vec2 d = sq(a, k);
   float pr = 1 + protrude * go * go;
+  float py = 1 + (protrude + protrudeY) * go * go;
   float z = mix(innerZ, outerZ, go);
+  if (tunnelInv > 0.5) { z = mix(outerZ, innerZ, go); }
+  float tw = tunnelInv > 0.5 ? -0.6 : 0.6;
   /* flat: a disc with depth; cylinder: every spoke stands up the wall of a tube of the outer radius */
-  vec3 disc = vec3(d.x * r * pr, d.y * r * pr, z);
-  vec3 tube = vec3(d.x * outer * pr, (go * 2 - 1) * (outer - inner + 0.2), z + d.y * outer * 0.6);
+  vec3 disc = vec3(d.x * r * pr, d.y * r * py, z);
+  vec3 tube = vec3(d.x * outer * pr, (go * 2 - 1) * (outer - inner + 0.2) * py / pr, z + d.y * outer * tw);
   return tube + (disc - tube) * flat;
 }
 ` },
@@ -6955,6 +7023,31 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
   P(510, 'arp.rests', 'Arp rests', 0, 1, 0, { pct: 1, short: 'Rests' });
   P(511, 'arp.steps', 'Arp steps', 0, 16, 0, { disc: 1, dec: 0, short: 'Steps' });
   P(512, 'arp.retrigger', 'Arp retrigger', 0, 1, 1, { bool: 1, short: 'Retrigger' });
+  P(513, 'voice.glide', 'Glide time', 0, 2, 0, { unit: ' s', dec: 2, short: 'Glide' });
+  P(514, 'voice.glideLegato', 'Glide only when legato', 0, 1, 0, { bool: 1, short: 'Legato glide' });
+  P(515, 'voice.tune', 'Tune', -100, 100, 0, { unit: ' cents', dec: 0, short: 'Tune' });
+  P(516, 'voice.octave', 'Octave', -3, 3, 0, { disc: 1, dec: 0, short: 'Octave' });
+  P(517, 'voice.harmonic', 'Harmonic', 1, 16, 1, { disc: 1, dec: 0, short: 'Harmonic' });
+  P(518, 'voice.legato', 'Legato', 0, 1, 0, { bool: 1, short: 'Legato' });
+  P(519, 'voice.velocity', 'Velocity to level', 0, 1, 0, { pct: 1, short: 'Velocity' });
+  P(520, 'voice.curve', 'Envelope curve', 0, 2, 0, { disc: 1, dec: 0, short: 'Curve' });
+  P(521, 'voice.masterRate', 'Master rate', 0.25, 4, 1, { log: 1, dec: 2, unit: '×', short: 'Master rate' });
+  P(522, 'tempo.lock', 'Pitch from tempo', 0, 1, 0, { bool: 1, short: 'Tempo lock' });
+  P(523, 'tempo.multiply', 'Tempo multiply', 0.25, 512, 32, { log: 1, dec: 2, unit: '×', short: 'Tempo ×' });
+  P(524, 'out.feedback', 'Feedback', 0, 0.95, 0, { pct: 1, short: 'Feedback' });
+  P(525, 'out.feedbackHP', 'Feedback high-pass', 5, 2000, 5, { unit: ' Hz', log: 1, dec: 0, short: 'FB high-pass' });
+  P(526, 'out.feedbackLP', 'Feedback low-pass', 100, 20000, 20000, { unit: ' Hz', log: 1, dec: 0, short: 'FB low-pass' });
+  P(527, 'out.stereo', 'Stereo mode', 0, 5, 0, { disc: 1, dec: 0, short: 'Stereo' });
+  P(528, 'out.rotate', 'Output rotate', -180, 180, 0, { unit: '°', dec: 0, short: 'Rotate' });
+  P(529, 'out.softClip', 'Soft clipping', 0, 1, 0, { bool: 1, short: 'Soft clip' });
+  P(530, 'out.clipLevel', 'Clip level', 0.1, 1, 1, { pct: 1, short: 'Clip level' });
+  P(531, 'out.dcX', 'DC offset X', -1, 1, 0, { dec: 2, short: 'DC X' });
+  P(532, 'out.dcY', 'DC offset Y', -1, 1, 0, { dec: 2, short: 'DC Y' });
+  P(533, 'out.gain', 'Output gain', 0.1, 4, 1, { dec: 2, unit: '×', short: 'Gain' });
+  P(534, 'out.smooth', 'Smoothing', 0, 1, 0, { pct: 1, short: 'Smoothing' });
+  P(535, 'scope.depthShade', 'Far side dim', 0, 1, 0, { pct: 1, short: 'Depth darkness' });
+  /* script sliders 17 to 24 of each layer live at 540 + layer * 8 (the layer block has room for 16) */
+  for (var xl0 = 0; xl0 < 4; xl0++) for (var xs0 = 0; xs0 < 8; xs0++) P(540 + xl0 * 8 + xs0, 'layer' + (xl0 + 1) + '.script' + (17 + xs0), 'L' + (xl0 + 1) + ' Script slider ' + (17 + xs0), 0, 1, 0.5, { short: 'Script slider ' + (17 + xs0), layer: xl0, script: 16 + xs0 });
   for (var rm0 = 0; rm0 < 6; rm0++) {
     P(75 + rm0 * 4, 'react.route' + (rm0 + 1) + '.band', 'React ' + (rm0 + 1) + ' band', 0, 6, 0, { disc: 1, dec: 0, short: 'Band' });
     P(76 + rm0 * 4, 'react.route' + (rm0 + 1) + '.layer', 'React ' + (rm0 + 1) + ' layer', 1, 4, 1, { disc: 1, dec: 0, short: 'Layer' });
@@ -7114,6 +7207,8 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
   function save() { sendSong(); clearTimeout(saveT); saveT = setTimeout(function () { var j = JSON.stringify(S); try { localStorage.setItem(KEY, j); } catch (e) { /* ignore */ } if (hostBridge) try { hostBridge.postMessage({ t: 'state', json: j }); hostBridge.postMessage({ t: 'shared', json: JSON.stringify({ user: S.user, midi: S.midi }) }); } catch (e) { /* host not listening */ } }, 800); }
   function gp(a) { return S.params[a]; }
   function LB(l) { return 100 + (l === undefined ? S.sel : l) * 100; }
+  /* address of script slider i (0 to 23) of layer l */
+  function SLA(l, i) { if (l === undefined) l = S.sel; return i < 16 ? 100 + l * 100 + 60 + i : 540 + l * 8 + i - 16; }
 
   /* ---------- bindings: controls that mirror a parameter ---------- */
   var binds = {};
@@ -7374,9 +7469,9 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       L.status = m.ok ? 'running' : m.err; if (m.ok) L.kind = m.kind;
       if (m.ok) {
         /* a factory preset may set slider values before the script has reported its sliders: keep those once */
-        var old = {}, keep = L.sv === true; L.sv = false; (L.sliders || []).forEach(function (s, i) { old[s.name] = gp(LB(m.l) + 60 + i); });
+        var old = {}, keep = L.sv === true; L.sv = false; (L.sliders || []).forEach(function (s, i) { old[s.name] = gp(SLA(m.l, i)); });
         L.sliders = m.sliders;
-        m.sliders.forEach(function (s, i) { setParam(LB(m.l) + 60 + i, old[s.name] !== undefined ? old[s.name] : keep ? gp(LB(m.l) + 60 + i) : (s.def - s.min) / ((s.max - s.min) || 1), true); });
+        m.sliders.forEach(function (s, i) { setParam(SLA(m.l, i), old[s.name] !== undefined ? old[s.name] : keep ? gp(SLA(m.l, i)) : (s.def - s.min) / ((s.max - s.min) || 1), true); });
       }
       hooks.script(m.l);
     }
@@ -7527,7 +7622,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       if (bs >= 0 && buf[bs + i] > 1.5) { q = 5 * 8 + hb; s = seg[q] || (seg[q] = new Float32Array(VB * 4)); k = cnt[q]++ * 4; s[k] = x; s[k + 1] = y; s[k + 2] = x + 0.5; s[k + 3] = y; }
       else if (ok) {
         if (bs >= 0 && buf[bs + i] > 0.5) b = blankOn ? (an > 0.6 ? 6 : -1) : 5;
-        else { var a = 1 / (1 + (Math.abs(x - px) + Math.abs(y - py)) * bk); b = Math.min(5, (a * 6) | 0); }
+        else { var a = 1 / (1 + (Math.abs(x - px) + Math.abs(y - py)) * bk); b = Math.min(5, (a * 6) | 0); if (bs >= 0 && buf[bs + i] < 0) { b = buf[bs + i] < -0.85 ? -1 : Math.round(b * (1 + buf[bs + i])); } }
         if (b >= 0) { q = b * 8 + hb; s = seg[q] || (seg[q] = new Float32Array(VB * 4)); k = cnt[q]++ * 4; s[k] = px; s[k + 1] = py; s[k + 2] = x; s[k + 3] = y; }
       }
       px = x; py = y; ok = true;
@@ -8034,7 +8129,8 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     return row;
   }
   function toggle(a, label, grp, cls) {
-    var b = btn(label, function () { setParam(a, gp(a) >= 0.5 ? 0 : 1); }, cls);
+    /* switches that show or hide other controls redraw the panel */
+    var b = btn(label, function () { setParam(a, gp(a) >= 0.5 ? 0 : 1); if (a === 66 || a === 501 || a === 522) setTimeout(buildInsp, 0); }, cls);
     var upd = function () { b.setAttribute('aria-pressed', gp(a) >= 0.5 ? 'true' : 'false'); };
     b.setAttribute('aria-label', PARAMS[a].name);
     attachMenu(b, a); bind(a, upd, grp); upd();
@@ -8345,6 +8441,39 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     })(r);
     return h('div', { id: 'reactBox' }, out);
   }
+  /* Global > Voice: pitch, glide and envelope behaviour shared by every layer */
+  function voiceBlock() {
+    var tl = gp(522) >= 0.5;
+    return h('div', { id: 'voiceBox' },
+      slider(513, 'Glide', 'insp', function (v) { return v < 0.0005 ? 'Off' : v.toFixed(2) + ' s'; }),
+      h('div', { class: 'trio' }, toggle(514, 'Glide only legato', 'insp', 'grow'), toggle(518, 'Legato', 'insp', 'grow')),
+      slider(515, 'Tune', 'insp'),
+      h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Octave' }), pick(516, 'vOct', 'Octave', [[-3, '-3'], [-2, '-2'], [-1, '-1'], [0, '0'], [1, '+1'], [2, '+2'], [3, '+3']])),
+      h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Curve' }), pick(520, 'vCurve', 'Envelope curve', [[0, 'Linear'], [1, 'Log (fast)'], [2, 'Exp (slow)']])),
+      slider(517, 'Harmonic', 'insp', function (v) { return '× ' + Math.round(v); }),
+      slider(521, 'Master rate', 'insp', function (v) { return '× ' + v.toFixed(2); }),
+      slider(519, 'Velocity', 'insp'),
+      h('div', { class: 'trio' }, toggle(522, 'Pitch from tempo', 'insp', 'grow')),
+      tl ? slider(523, 'Tempo ×', 'insp', function (v) { return '× ' + (v < 10 ? v.toFixed(2) : Math.round(v)) + ' = ' + (gp(1) / 60 * v).toFixed(1) + ' Hz'; }) : null,
+      note('Glide slides the keyboard pitch to each new note (with Glide only legato, only while another key is still held). Legato keeps the envelopes running when you play a new key over a held one. Tune, Octave, Harmonic and Master rate change the pitch of every layer; Velocity makes softer key presses quieter. Log curve opens the envelopes quickly, Exp curve slowly. Pitch from tempo locks every layer\'s frequency to the tempo times Tempo ×.'));
+  }
+  /* Global > Output: the processing on the final X and Y signal */
+  var STEREO = ['X left, Y right', 'Swapped', 'Mono (X and Y mixed)', 'Mid and side', 'X only', 'Y only'];
+  function outBlock() {
+    return h('div', { id: 'outBox' },
+      slider(524, 'Feedback', 'insp'),
+      slider(525, 'High-pass', 'insp'),
+      slider(526, 'Low-pass', 'insp'),
+      h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Stereo' }), pick(527, 'oStereo', 'Stereo mode', STEREO.map(function (n, i) { return [i, n]; }))),
+      slider(528, 'Rotate', 'insp'),
+      h('div', { class: 'trio' }, toggle(529, 'Soft clipping', 'insp', 'grow')),
+      slider(530, 'Clip level', 'insp'),
+      slider(531, 'DC offset X', 'insp'), slider(532, 'DC offset Y', 'insp'),
+      slider(534, 'Smoothing', 'insp'),
+      slider(533, 'Gain', 'insp', function (v) { return '× ' + v.toFixed(2); }),
+      slider(535, 'Far side dim', 'insp'),
+      note('Feedback sends the output back into itself through a high-pass and a low-pass filter, for trails and echoes in the picture. Rotate turns the whole output. Clip level limits it, hard or (with Soft clipping) with a rounded edge. DC offset moves the picture. Smoothing softens sharp corners and harsh highs. Far side dim draws the far side of 3D shapes dimmer on the scope.'));
+  }
   /* Global > Arpeggiator */
   var ARPMODES = ['Up', 'Down', 'Up and down', 'Down and up', 'Up and down, ends twice', 'Random', 'As played', 'Converge (outside in)', 'Diverge (inside out)', 'Low note between each', 'High note between each'];
   var ARPRATES = ['1/32', '1/16 triplet', '1/16', '1/8 triplet', '1/16 dotted', '1/8', '1/4 triplet', '1/8 dotted', '1/4', '1/4 dotted', '1/2', '1 bar'];
@@ -8476,7 +8605,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
   function tabMod(body) {
     var b = LB(), L = S.layers[S.sel], k, any = false;
     body.append(sec('Script sliders'));
-    if (L.shape === 'Script' && L.sliders.length) L.sliders.forEach(function (s, i) { body.append(slider(b + 60 + i, s.name, 'insp', sfmt(s), clamp((0 - s.min) / ((s.max - s.min) || 1), 0, 1))); });
+    if (L.shape === 'Script' && L.sliders.length) L.sliders.forEach(function (s, i) { body.append(slider(SLA(S.sel, i), s.name, 'insp', sfmt(s), clamp((0 - s.min) / ((s.max - s.min) || 1), 0, 1))); });
     else body.append(note('Sliders declared in this layer\'s script appear here, for example: slider petals(1, 8, 3);'));
     var dot = h('div', { class: 'dot' }), read = h('span', { class: 'mono dim' });
     var pad = h('div', { class: 'pad', role: 'application', 'aria-label': 'X/Y pad' }, dot);
@@ -8532,7 +8661,9 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       note('Left channel drives X (across), right channel drives Y (up). Auto: the chosen layer draws the incoming signal whenever one arrives and goes back to its own object when it stops. Load Vektur Sonic FX after Vektur Vortex in a host such as AUM, or open both apps side by side. The layer\'s Input gain and Swap settings apply.'),
       h('div', null, Math.round(gp(21)) === 3 ? slider(74, 'Z depth', 'insp') : null,
       Math.round(gp(21)) === 3 ? note('XY shape draws the input purely as a scope picture: left is X, right is Y, both always on, with no help for mono sound. Z depth lifts the picture into depth by the sum of left and right, so turning the layer (Rotate X and Y, or a Spin effect) shows it in 3D.') : null),
+      sec('Voice'), voiceBlock(),
       sec('Arpeggiator'), arpBlock(),
+      sec('Output'), outBlock(),
       sec('Audio react and routes'), reactBlock(),
       note('Audio react listens to the input (the sound coming into Vektur Sonic FX, or the microphone in the app) and splits it into Low, Mid and High bands. Pulse makes a layer swell with the loudness of one band. Routes also take the Mod wheel and Pitch bend, which work with Audio react off. Each Route sends a band to one layer\'s size, rotation (X, Y, Z), position (X, Y, Z), level, or any setting of its eight effects; Amount sets how far and which way. Low band up to and High band from set where the bands split. With Input on Off the layers keep their own shapes and simply react.'),
       sec('Camera'), h('div', { class: 'trio' }, toggle(10, 'Camera on', 'insp', 'grow'), toggle(11, 'L1', 'insp'), toggle(12, 'L2', 'insp'), toggle(13, 'L3', 'insp'), toggle(14, 'L4', 'insp')),
@@ -8554,7 +8685,9 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       h('div', { class: 'trio wrap' }, btn('About', function () { openInfo(true); }, 'grow'))
     );
   }
+  var inspTab = '';
   function buildInsp() {
+    var ob = $('#insp .body'), keep = inspTab === S.tab, st1 = ob ? ob.scrollTop : 0, st2 = $('#insp') ? $('#insp').scrollTop : 0; inspTab = S.tab;
     clearGroup('insp');
     var tabs = [['global', 'Global'], ['layer', 'Layer ' + (S.sel + 1)], ['fx', 'Effects'], ['colour', 'Colour'], ['mod', 'Mod']];
     var body = h('div', { class: 'body' });
@@ -8562,6 +8695,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     rc($('#insp'), h('div', { class: 'tabs', role: 'tablist' }, tabs.map(function (t) {
       return h('button', { type: 'button', role: 'tab', 'aria-selected': S.tab === t[0] ? 'true' : 'false', class: S.tab === t[0] ? 'on' : '', onclick: function () { S.tab = t[0]; save(); buildInsp(); } }, t[1]);
     })), body);
+    if (keep) { body.scrollTop = st1; $('#insp').scrollTop = st2; }
   }
 
   /* ---------- code window ---------- */
@@ -8577,7 +8711,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       return;
     }
     rc(box, h('div', { class: 'status' + (/^(running · |starting)/.test(st) ? '' : ' err'), role: 'status', text: st }),
-      h('div', null, L.sliders.map(function (s, i) { return slider(LB() + 60 + i, s.name, 'code', sfmt(s), clamp((0 - s.min) / ((s.max - s.min) || 1), 0, 1)); })),
+      h('div', null, L.sliders.map(function (s, i) { return slider(SLA(S.sel, i), s.name, 'code', sfmt(s), clamp((0 - s.min) / ((s.max - s.min) || 1), 0, 1)); })),
       gen ? null : btn('Turn the script off', function () { L.mod = false; sendSource(l); save(); refreshAll(); }, 'wide'), stackUI(l));
   }
   /* a slider that edits one named value in a plain object (used by script pins and stacked scripts) */
@@ -8653,7 +8787,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     b = LB(l);
     [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 77, 78, 79, 80, 97].forEach(function (o) { out.push([b + o, PARAMS[b + o].name.replace(/^L\d /, '')]); });
     for (s = 0; s < 8; s++) { var t = Math.round(gp(b + 20 + s * 5)); FX[t].p.forEach(function (d, q) { out.push([fxAddr(b, s, q), 'FX' + (s + 1) + ' ' + FX[t].name + ' · ' + d[0]]); }); if (t) out.push([b + 81 + s, 'FX' + (s + 1) + ' ' + FX[t].name + ' · Auto speed']); }
-    if (S.layers[l].shape === 'Script') S.layers[l].sliders.forEach(function (sl, q) { out.push([b + 60 + q, 'Script · ' + sl.name]); });
+    if (S.layers[l].shape === 'Script') S.layers[l].sliders.forEach(function (sl, q) { out.push([SLA(l, q), 'Script · ' + sl.name]); });
     if (S.layers[l].shape === 'Audio input') out.push([b + 19, 'Input gain']);
     return all ? out : out.filter(function (o) { return laneOf(o[0]) < 0; });
   }
@@ -9273,7 +9407,12 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       'Destinations, on each of the eight effect slots of each layer: Type · On · P1 · P2 · P3 · P4 · Auto speed. P1 to P4 are the sliders of whichever effect is loaded, top to bottom.',
       'Destinations, script sliders: Script slider 1 to 16 on each layer, in the order the script declares them.',
       'That is 7 global destinations and 97 on each layer, 395 in all.']],
-    ['Keys', ['Keys opens an on-screen keyboard. With a hardware keyboard connected, the keys A W S E D F T G Y H U J K play one octave. Layers with Keytrack follow the note.']]
+    ['Keys', ['Keys opens an on-screen keyboard. With a hardware keyboard connected, the keys A W S E D F T G Y H U J K play one octave. Layers with Keytrack follow the note.']],
+    ['Pitch bend and mod wheel', ['Two wheels sit to the left of the on-screen keyboard. Bend moves the pitch of every layer that follows the keys, over Bend range semitones (Global), and springs back to the middle when you let go. Mod stays where you leave it.', 'A MIDI pitch-bend wheel moves Bend, and MIDI CC 1 (the mod wheel on most keyboards) moves Mod, in the app and in both plug-ins.', 'Neither wheel does anything else on its own: pick Mod wheel or Pitch bend as the source of a Route (Global > Audio react and routes) to make it move an effect setting or a layer\'s rotation or position. Routes from the wheels work with Audio react off.']],
+    ['Arpeggiator', ['Global > Arpeggiator plays the keys you hold one at a time, in time with the tempo. It drives every layer that is not playing its own piano roll. Hold keys on screen, on a MIDI keyboard or from the host.', 'Pattern: Up, Down, Up and down, Down and up, Up and down with both ends played twice, Random, As played (the order you pressed them), Converge (outside in), Diverge (inside out), and Low or High note between each.', 'Rate: 1/32 to one bar, including triplets and dotted notes. Octaves: 1 to 4, going up, down or both ways.', 'Gate: how long each note sounds. Swing: delays every second step. Repeats: plays each step 2, 3 or 4 times quickly. Rests: skips steps at random, the same ones on every pass. Steps: restarts the pattern after that many notes (0 plays the whole pattern).', 'Latch: the pattern keeps playing after you let go, until you play a new chord. Retrigger: every note restarts the envelopes; off, only the first of each group of repeats does.']],
+    ['Voice: glide, tuning and velocity', ['Global > Voice sets how the keyboard pitch moves and how every layer is tuned.', 'Glide slides the pitch from one note to the next over the time you set. With Glide only legato it only slides when you play a new key while still holding the last one; otherwise it jumps. Legato keeps the envelopes running when you play over a held key, so only the pitch changes.', 'Tune (cents), Octave, Harmonic (whole-number multiples of the frequency, for overtones) and Master rate change the pitch of every layer at once.', 'Velocity: how much softer key presses turn the level down. Curve: Linear, Log (the envelope opens quickly) or Exp (it opens slowly and swells).', 'Pitch from tempo: every layer\'s frequency comes from the tempo times Tempo ×, so the picture stays locked to the beat whatever the tempo.']],
+    ['Output: feedback, stereo and clipping', ['Global > Output works on the final X and Y signal, after every layer is mixed.', 'Feedback sends the output back into itself through a High-pass and a Low-pass filter: low settings thicken the line, high settings leave trails and echoes. Stereo: X left and Y right (normal), Swapped, Mono, Mid and side, X only or Y only. Rotate turns the whole picture.', 'Clip level limits the signal; Soft clipping rounds the edge instead of cutting it flat. DC offset X and Y move the picture. Smoothing softens sharp corners and harsh highs. Gain sets the final level.', 'Far side dim draws the far side of 3D shapes dimmer on the scope, so depth reads at a glance. It changes the picture only, not the sound.']],
+    ['Spiral engine and Radar engine', ['Two scripts in Code > Library (Fractals, attractors and warps), each with a preset under Presets > Spirals. Scripts can now have up to 24 sliders.', 'Spiral engine: density (with Snap to whole turns), size, sharpness and its curve, morph between rings, a log spiral and a flower, 3D tilts and depth. Phase, Morph, the tilts, Rotate and the start point each have their own spin speed. Bounce draws out and back in. Size pulse swells it in time with the beat.', 'Radar engine: spokes, laps and direction, flat disc or cylinder, sharpness, bend, inner and outer length and depth, protrude (with an extra up-and-down amount), and Ratio, which bunches the drawing toward the centre or the rim. Return chooses how the beam gets back to the centre. Ring cut lifts the pen between spokes, Phase invert draws every other spoke inward, Spiral layout turns the fan into a spiral, and Tunnel invert turns the depth inside out.']]
   ];
   /* ---------- guided tour: a walk round the screen for a first-time user ----------
      The screen dims except for the part being explained, which stays live, so each step can be tried at once.
@@ -9350,9 +9489,9 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     { id: 'objects', title: 'Objects and shapes', try: ['Open Controls > Layer and tap the object name to open the library.', 'Pick Wire head under Figures and creatures, then Tesseract under Solids.', 'Pick Text and type a word: it is drawn by the beam, in 3D.', 'Raise Points for finer detail, or lower it for a rougher, buzzier sound.'],
       show: [['Object library', function () { openLib(); }]],
       topics: ['Objects', 'Added shapes', 'Impossible figures', 'Dancing stick man', 'Text', 'Function plots', 'Blender'] },
-    { id: 'sound', title: 'Playing and the sound', try: ['Tap Keys to show the keyboard and play a few notes.', 'Open Controls > Layer and lengthen Release: notes now fade out slowly.', 'Load a drum preset and try Pitch drop for a kick that falls in pitch.'],
+    { id: 'sound', title: 'Playing and the sound', try: ['Tap Keys to show the keyboard and play a few notes.', 'Open Global > Arpeggiator, switch it on and hold a chord.', 'Set Global > Voice > Glide to 0.2 s and play two keys one after the other.', 'Open Controls > Layer and lengthen Release: notes now fade out slowly.', 'Load a drum preset and try Pitch drop for a kick that falls in pitch.'],
       show: [['Keys', function () { S.ui.keys = true; save(); refreshAll(); }], ['Layer settings', goTab('layer')]],
-      topics: ['Keys', 'Envelope', 'Drums and pitch envelope', 'Sidechain', 'MIDI controllers'] },
+      topics: ['Keys', 'Pitch bend and mod wheel', 'Arpeggiator', 'Voice: glide, tuning and velocity', 'Output: feedback, stereo and clipping', 'Envelope', 'Drums and pitch envelope', 'Sidechain', 'MIDI controllers'] },
     { id: 'effects', title: 'Effects', intro: [['Eight slots per layer', 'Every layer has eight effect slots, applied from top to bottom. Each effect has up to four settings and a Speed that keeps it moving on its own, and a Loops setting to stop after a number of passes. Effects change the picture and the sound together.']],
       try: ['Open Effects and choose Duplicate in slot 1: two copies appear side by side.', 'Raise Count to 9 for three rows of three, then set Z motion to Ripple from centre.', 'In slot 2 choose Explode: the copies break apart into flying pieces and come back.', 'Try Cinematic > Laser etch on a Text layer.'],
       show: [['Effects', goTab('fx')]],
@@ -9360,7 +9499,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     { id: 'code', title: 'Scripts and live code', intro: [['Drawing with code', 'A script describes the beam\'s path in a few lines of code, and can change with time, the beat and its own sliders. Choose one from the script library, or write your own: the picture updates as you type.']],
       try: ['Tap Code to open the editor beside the scope.', 'In the library choose Attractor, then Trench flight.', 'Move the script\'s sliders, which appear under the code.', 'Change a number in the code and watch the picture follow.'],
       show: [['Code editor', function () { S.ui.code = true; save(); refreshAll(); }]],
-      topics: ['Live code', 'Script library', 'Fractals, attractors, flight and objects', 'Script pins', 'Script stack', 'Scripts from other scope tools'] },
+      topics: ['Live code', 'Script library', 'Fractals, attractors, flight and objects', 'Spiral engine and Radar engine', 'Script pins', 'Script stack', 'Scripts from other scope tools'] },
     { id: 'time', title: 'Timeline, piano roll and automation', try: ['Tap Timeline to open it along the bottom, then Play.', 'Open the piano roll for layer 1 and draw a few notes: drag to draw, double-tap a note to delete it.', 'Add a lane, pick a setting such as Rotate Y, and draw how it changes over the bars.', 'Set a loop round the bars you are working on.'],
       show: [['Timeline', function () { S.ui.timeline = true; save(); refreshAll(); }], ['Piano roll', function () { S.ui.timeline = true; save(); refreshAll(); openRoll(S.sel); }]],
       topics: ['Piano roll', 'Automation', 'Timeline length and zoom', 'Looping a section', 'Keyframes and LFOs', 'LFOs', 'Audio track', 'Program chain'] },

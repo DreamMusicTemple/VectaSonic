@@ -25,7 +25,7 @@ function send(m) {
     case 'host': cmds.push(`host ${m.on ? 1 : 0} ${m.pos || 0}`); break;
     case 'lnote': cmds.push(`lnote ${m.l} ${m.on ? 1 : 0} ${m.n || 0}`); break;
     case 'lseq': cmds.push(`lseq ${m.l} ${m.on ? 1 : 0}`); break;
-    case 'note': cmds.push(`note ${m.on ? 1 : 0} ${m.n || 0}`); break;
+    case 'note': cmds.push(`note ${m.on ? 1 : 0} ${m.n || 0} ${typeof m.v === 'number' ? m.v : 1}`); break;
     case 'xshape': cmds.push(`xshape ${m.l} ${m.k} ${m.n} ` + (m.n ? Array.from(m.buf.subarray(0, m.n * 4)).join(' ') : '')); break;
     case 'cam': cmds.push('cam x' + hex(m.src || '')); break;
     case 'trackBegin': cmds.push(`trackBegin ${m.n} ${m.sr}`); break;
@@ -40,7 +40,7 @@ function fresh() { e = new Engine(48000); e.post = (m) => { if (m.t === 'script'
 let sig = null, sigN = 0; const IL = new Float32Array(128), IR = new Float32Array(128);
 function setSig(a, f1, f2) { sig = a > 0 ? [a, f1, f2] : null; cmds.push(`sig ${a} ${f1} ${f2}`); }
 function run(label, blocks) { const start = out.length; for (let k = 0; k < blocks; k++) { if (sig) { for (let q = 0; q < 128; q++, sigN++) { IL[q] = Math.fround(sig[0] * Math.sin(6.283185307179586 * sig[1] * sigN / 48000)); IR[q] = Math.fround(sig[0] * Math.sin(6.283185307179586 * sig[2] * sigN / 48000)); } e.process(A, B, 128, IL, IR); } else e.process(A, B, 128); out.push(Float32Array.from(A), Float32Array.from(B)); } cmds.push('run ' + blocks); segs.push({ label, start, n: blocks * 2 }); }
-function base(extra) { const Q = new Float32Array(600); Q[0] = 0.8; Q[1] = 120; for (let l = 0; l < 4; l++) { const b = 100 + l * 100; Q[b] = 0.8; Q[b + 1] = [110, 165, 55, 82.5][l]; Q[b + 3] = 512; Q[b + 10] = Q[b + 11] = Q[b + 12] = 1; Q[b + 16] = l ? 1 : 0; Q[b + 18] = 1; Q[b + 19] = 1; Q[b + 77] = 0.005; Q[b + 78] = 0.2; Q[b + 79] = 1; Q[b + 80] = 0.05; Q[b + 97] = 1; for (let i = 0; i < 16; i++) Q[b + 60 + i] = 0.5; for (let s = 0; s < 8; s++) { Q[b + 21 + s * 5] = 1; Q[b + 22 + s * 5] = Q[b + 23 + s * 5] = Q[b + 24 + s * 5] = 0.5; Q[b + 89 + s] = 0.5; } } for (const k in extra || {}) Q[k] = extra[k]; return Q; }
+function base(extra) { const Q = new Float32Array(600); Q[0] = 0.8; Q[1] = 120; Q[517] = 1; Q[521] = 1; Q[523] = 32; Q[525] = 5; Q[526] = 20000; Q[530] = 1; Q[533] = 1; for (let l = 0; l < 4; l++) { const b = 100 + l * 100; Q[b] = 0.8; Q[b + 1] = [110, 165, 55, 82.5][l]; Q[b + 3] = 512; Q[b + 10] = Q[b + 11] = Q[b + 12] = 1; Q[b + 16] = l ? 1 : 0; Q[b + 18] = 1; Q[b + 19] = 1; Q[b + 77] = 0.005; Q[b + 78] = 0.2; Q[b + 79] = 1; Q[b + 80] = 0.05; Q[b + 97] = 1; for (let i = 0; i < 16; i++) Q[b + 60 + i] = 0.5; for (let s = 0; s < 8; s++) { Q[b + 21 + s * 5] = 1; Q[b + 22 + s * 5] = Q[b + 23 + s * 5] = Q[b + 24 + s * 5] = 0.5; Q[b + 89 + s] = 0.5; } } for (const k in extra || {}) Q[k] = extra[k]; return Q; }
 const table = (name, n) => Shapes.toTable(Shapes.lib[name].polys, n);
 
 // 1. every library script, on a text-like object and as a generator
@@ -121,6 +121,22 @@ run('input auto, nothing arriving', 60); setSig(0.6, 220, 330); run('input auto,
 send({ t: 'p', a: 21, v: 2, i: 1 }); send({ t: 'p', a: 22, v: 1, i: 1 }); setSig(0.4, 110, 165); run('input always on layer 1', 120); send({ t: 'p', a: 21, v: 0, i: 1 }); run('input off', 60); setSig(0, 0, 0);
 // mono input (left = right): drawn as a figure, Y a quarter cycle later
 send({ t: 'p', a: 21, v: 1, i: 1 }); send({ t: 'p', a: 22, v: 1, i: 1 }); setSig(0.5, 110, 110); run('mono input becomes a figure', 600); setSig(0.5, 110, 165); run('stereo again', 300); setSig(0, 0, 0); send({ t: 'p', a: 21, v: 0, i: 1 });
+// stage 3: voice (glide, legato, velocity, curves, tune, octave, harmonic, master rate, tempo lock), output chain, depth darkness, 24 sliders
+fresh(); send({ t: 'all', buf: base({ 6: 1, 513: 0.08, 515: 23, 516: 1, 517: 3, 519: 0.7, 520: 1, 521: 0.8 }) }); send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 });
+send({ t: 'note', on: 1, n: 60, v: 0.4 }); run('glide: first note, soft', 120); send({ t: 'note', on: 1, n: 72, v: 0.9 }); run('glide up, legato over held key', 200);
+send({ t: 'note', on: 0, n: 60 }); send({ t: 'note', on: 0, n: 72 }); run('glide release, log curve', 120);
+fresh(); send({ t: 'all', buf: base({ 6: 1, 513: 0.2, 514: 1, 518: 1, 520: 2, 516: -2 }) }); send({ t: 'tab', l: 0, buf: table('Heart', 256), n: 256 });
+send({ t: 'note', on: 1, n: 48, v: 1 }); run('legato-only glide: jump on first key', 100); send({ t: 'note', on: 1, n: 55, v: 0.5 }); run('legato: envelope keeps running, glides', 200);
+send({ t: 'note', on: 0, n: 48 }); send({ t: 'note', on: 0, n: 55 }); run('exp curve release', 100); send({ t: 'note', on: 1, n: 67, v: 1 }); run('new key after release jumps', 100);
+fresh(); send({ t: 'all', buf: base({ 522: 1, 523: 48, 1: 132 }) }); send({ t: 'tab', l: 0, buf: table('Cube', 512), n: 512 }); run('pitch from tempo', 200);
+for (let st = 0; st <= 5; st++) {
+  fresh(); send({ t: 'all', buf: base({ 524: 0.3 + st * 0.1, 525: 20 + st * 100, 526: 3000 + st * 2000, 527: st, 528: st * 37 - 90, 529: st % 2, 530: 0.5 + st * 0.08, 531: st * 0.05 - 0.1, 532: 0.1 - st * 0.03, 533: 0.6 + st * 0.5, 534: st * 0.15, 535: 0.2 + st * 0.15, 104: 0.2, 105: -0.1, 110: 1.3 }) });
+  send({ t: 'tab', l: 0, buf: table('Cube', 512), n: 512 }); run('output chain, stereo mode ' + st, 200);
+}
+for (const nm of ['Spiral engine', 'Radar engine']) {
+  let code = ''; Lib.forEach((c) => c.items.forEach((it) => { if (it.name === nm) code = it.code; })); const xs = {}; for (let k = 0; k < 8; k++) xs[540 + k] = [0.3, 0.7, 0.2, 1, 0.8, 0.6, 1, 1][k];
+  fresh(); send({ t: 'all', buf: base(Object.assign({ 535: 0.6 }, xs)) }); send({ t: 'script', l: 0, src: code }); run(nm + ' with sliders 17 to 24 and depth darkness', 300);
+}
 // arpeggiator: every pattern, octaves both ways, swing, repeats, rests, steps, latch; mod wheel and pitch bend routes
 for (let mode = 0; mode <= 10; mode++) {
   fresh(); send({ t: 'all', buf: base({ 1: 128, 6: 0, 501: 1, 502: mode, 503: [2, 1, 5, 3, 4, 0, 6, 7, 2, 2, 8][mode], 504: 1 + (mode % 4), 505: mode % 3, 506: 0.55, 507: mode % 2 ? 0.25 : 0, 508: 0, 509: 1 + (mode % 3), 510: mode === 5 ? 0.3 : 0, 511: mode === 8 ? 5 : 0, 512: mode === 4 ? 0 : 1, 177: 0.002, 178: 0.05, 179: 0.6, 180: 0.03 }) });

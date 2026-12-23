@@ -66,6 +66,8 @@ public:
     double time = 0, beat = 0, note = 60; int held = 0; double mx = 0, my = 0;
     // arpeggiator: keys in the order pressed, keys physically down (for Latch), start step, last step played; fixed storage
     double keys[32] = { 0 }, phys[32] = { 0 }; int nkeys = 0, nphys = 0; long long arpK0 = 0; long long arpStep = -1000000000; int arpGate = 0; bool arpFresh = true;
+    // stage 3: glided keyboard note, velocity, output feedback / smoothing state
+    double gn = 60; bool glj = true; double vel = 1; int ecv = 0; double fbx = 0, fby = 0, fh1 = 0, fh2 = 0, so1 = 0, so2 = 0;
     double arpE[128] = { 0 }, arpS[256] = { 0 };
     float lv[NL] = { 0, 0, 0, 0 };
     double extHold = 0; bool extOn = false;
@@ -215,14 +217,18 @@ public:
     void layerSeq(int l, bool on) { Layer& y = L[l]; y.seq = on; if (!on) y.held = 0; }
     static int findIn(const double* a, int n, double v) { for (int i = 0; i < n; i++) if (a[i] == v) return i; return -1; }
     static void removeAt(double* a, int& n, int i) { for (int j = i; j < n - 1; j++) a[j] = a[j + 1]; n--; }
-    void noteOn(double nn) {
-        const bool arp = P[501] >= 0.5;
+    static double sclip(double x) { return x <= -3 ? -1 : x >= 3 ? 1 : x * (27 + x * x) / (27 + 9 * x * x); }
+    void noteOn(double nn, double v = 1) {
+        const bool arp = P[501] >= 0.5; const int was = nphys;
+        vel = v < 0 ? 0 : v > 1 ? 1 : v;
+        if (P[514] >= 0.5 && was == 0) glj = true;   // Glide in Legato mode only slides between overlapping keys
         if (arp && P[508] >= 0.5 && !nphys) nkeys = 0;                 // Latch: a new chord replaces the held one
         if (findIn(phys, nphys, nn) < 0 && nphys < 32) phys[nphys++] = nn;
         if (findIn(keys, nkeys, nn) < 0 && nkeys < 32) { if (!nkeys) { arpFresh = true; arpStep = -1000000000; } keys[nkeys++] = nn; }
         held++;
         if (arp) return;
         note = nn;
+        if (P[518] >= 0.5 && was > 0) return;           // Legato: the envelopes keep running
         for (int i = 0; i < NL; i++) if (!L[i].seq) { L[i].st = 0; L[i].pe = P[198 + i * 100]; }
     }
     void noteOff(double nn) {
@@ -316,6 +322,10 @@ public:
         for (int a = 0; a < NP; a++) { const double d = (double)T[a] - (double)Q[a]; if (d != 0) Q[a] = d < 1e-6 && d > -1e-6 ? T[a] : (float)((double)Q[a] + d * k); }
         std::copy(Q, Q + NP, P);
         arpTick();
+        // Glide: the keyboard note slides to each new note over Glide time (global 513)
+        if (P[513] <= 0.0005 || glj) { gn = note; glj = false; }
+        else gn += (note - gn) * (1 - std::exp(-n / (sr * (double)P[513])));
+        ecv = (int)jsRound(P[520]);
         for (int i = 0; i < 4; i++) runLfo(lfo[i], dt);
         react(n, iL, iR);
         const double master = P[0];
@@ -358,6 +368,10 @@ public:
         const int xm = (int)jsRound(P[21]), xl = std::min(3, std::max(0, (int)jsRound(P[22]) - 1)); const double hold = sr * 0.6;
         // mono input (left = right): Y becomes the same sound a quarter cycle of the drawing layer's frequency later
         const double mf = P[100 + xl * 100 + 1]; const int mD = std::max(4, std::min(2000, (int)jsRound(sr / (4 * (mf > 1 ? mf : 1)))));
+        // Output (globals 524 to 534): feedback, stereo mode, rotate, DC offset, clipping, smoothing, gain
+        const double fbA = P[524], ah = 1 - std::exp(-TAU * (double)P[525] / sr), al = 1 - std::exp(-TAU * (double)P[526] / sr);
+        const int stm = (int)jsRound(P[527]); const double rot = (double)P[528] * M_PI / 180, rc = std::cos(rot), rs = std::sin(rot);
+        const bool scl = P[529] >= 0.5; const double cl = P[530], dcx = P[531], dcy = P[532], og = P[533], smk = 1 - (double)P[534] * 0.98;
         for (int i = 0; i < n; i++) {
             const double t = time + i / sr;
             const double ea = iL ? iL[i] : 0; double eb = iR ? iR[i] : ea;
@@ -397,7 +411,8 @@ public:
                     if (y.gt) { if (y.st == 0) { y.genv += y.ka; if (y.genv >= 1) { y.genv = 1; y.st = 1; } } else y.genv += (y.sus - y.genv) * y.kd; }
                     else { y.st = 0; y.genv += (0 - y.genv) * y.kr; }
                     y.jg += ((y.hide ? 0 : 1) - y.jg) * 0.03;
-                    const double g = y.lvl * master * y.fade * y.genv * y.jg; x *= g; yy *= g;
+                    const double ge = ecv == 1 ? std::sqrt(y.genv) : ecv == 2 ? y.genv * y.genv : y.genv;
+                    const double g = y.lvl * master * y.fade * ge * y.jg; x *= g; yy *= g;
                     if (y.mkOn) { const int q = ((int)(y.ph * 256)) & 255; y.mk[q * 2] = (float)x; y.mk[q * 2 + 1] = (float)yy; }
                     const int ms = tm[l];
                     if (ms >= 0) {
@@ -420,6 +435,21 @@ public:
                 vizBuf[v] = (float)x; vizBuf[v + VB] = (float)yy; vizBuf[v + 2 * VB] = (float)bl;
                 if ((y.act && y.onn) || xin) { sl += x; sr2 += yy; }
             }
+            if (fbA > 0) { sl += fbA * fbx; sr2 += fbA * fby; }
+            if (stm != 0) {
+                const double a = sl, c = sr2;
+                if (stm == 1) { sl = c; sr2 = a; } else if (stm == 2) { sl = (a + c) * 0.5; sr2 = sl; }
+                else if (stm == 3) { sl = (a + c) * 0.7071067811865476; sr2 = (a - c) * 0.7071067811865476; } else if (stm == 4) sr2 = a; else sl = c;
+            }
+            if (rot != 0) { const double a = sl; sl = a * rc - sr2 * rs; sr2 = a * rs + sr2 * rc; }
+            if (dcx != 0) sl += dcx;
+            if (dcy != 0) sr2 += dcy;
+            if (scl) { sl = cl * sclip(sl / cl); sr2 = cl * sclip(sr2 / cl); }
+            else { sl = sl > cl ? cl : sl < -cl ? -cl : sl; sr2 = sr2 > cl ? cl : sr2 < -cl ? -cl : sr2; }
+            if (smk < 1) { so1 += (sl - so1) * smk; so2 += (sr2 - so2) * smk; sl = so1; sr2 = so2; } else { so1 = sl; so2 = sr2; }
+            if (fbA > 0) { fh1 += (sl - fh1) * ah; fh2 += (sr2 - fh2) * ah; fbx += (sl - fh1 - fbx) * al; fby += (sr2 - fh2 - fby) * al; }
+            else { fbx = 0; fby = 0; fh1 = 0; fh2 = 0; }
+            if (og != 1) { sl *= og; sr2 *= og; }
             sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2;
             vizBuf[12 * VB + vi] = (float)sl; vizBuf[13 * VB + vi] = (float)sr2;
             if (trMix) { sl += ta * trVol; sr2 += tb * trVol; sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2; }
@@ -542,7 +572,7 @@ private:
             for (size_t i = 0; i < c->sliders.size(); i++) {
                 const Slider& s = c->sliders[i];
                 if (c->camp) { const double v = i < 6 ? (double)P[15 + i] : s.def; c->setSlider((int)i, v < s.min ? s.min : v > s.max ? s.max : v); }
-                else if (main && !y.pin) c->setSlider((int)i, s.min + (s.max - s.min) * P[b + 60 + i]);
+                else if (main && !y.pin) c->setSlider((int)i, s.min + (s.max - s.min) * P[i < 16 ? b + 60 + (int)i : 540 + li * 8 + (int)i - 16]);
                 else { double pv; c->setSlider((int)i, lookup(main ? (y.pinVals ? *y.pinVals : y.pv) : c->own, s.name, pv) && std::isfinite(pv) ? std::min(s.max, std::max(s.min, pv)) : s.def); }
             }
             e.mkT = -1; c->frame();
@@ -622,13 +652,16 @@ private:
         static const int KF[8] = { 1, 2, 2, 1, -1, -2, -2, -1 }, KR[8] = { 2, 1, -1, -2, -2, -1, 1, 2 };
         const double D = M_PI / 180;
         // the keyboard (with the pitch-bend wheel, global 28, over a range of global 29 semitones) sets the pitch of layers that follow it
-        y.inc = P[b + 1] * (P[b + 18] >= 0.5 ? std::pow(2.0, ((y.seq ? y.note : note) - 60 + P[28] * P[29]) / 12) : 1) / sr;
+        // Voice: Tempo lock (522), Master rate (521), Harmonic (517), Octave (516), Tune in cents (515)
+        const double f0 = P[522] >= 0.5 ? (double)P[1] / 60 * (double)P[523] : (double)P[b + 1];
+        const double pm = (double)P[521] * jsRound(P[517]) * std::pow(2.0, jsRound(P[516]) + (double)P[515] / 1200);
+        y.inc = f0 * pm * (P[b + 18] >= 0.5 ? std::pow(2.0, ((y.seq ? y.note : gn) - 60 + P[28] * P[29]) / 12) : 1) / sr;
         // pitch envelope: each note starts Pitch drop semitones away (98) and glides home over Pitch time (99)
         y.kp = std::exp(-4 / (sr * std::max(0.001, (double)P[b + 99])));
         y.gt = y.seq ? y.held : P[501] >= 0.5 ? arpGate : P[6] >= 0.5 ? (held > 0 ? 1 : 0) : 1;
         y.ka = 1 / (std::max(0.0005, (double)P[b + 77]) * sr); y.kd = 1 - std::exp(-4 / (sr * std::max(0.002, (double)P[b + 78])));
         y.kr = 1 - std::exp(-4 / (sr * std::max(0.002, (double)P[b + 80]))); y.sus = P[b + 79];
-        y.lvl = P[b]; y.phs = P[b + 2] / 360.0; y.gin = P[b + 19]; y.swap = P[b + 76] >= 0.5 ? 1 : 0;
+        y.lvl = (double)P[b] * (y.seq ? 1 : 1 - (double)P[519] * (1 - vel)); y.phs = P[b + 2] / 360.0; y.gin = P[b + 19]; y.swap = P[b + 76] >= 0.5 ? 1 : 0;
         y.act = P[b + 16] >= 0.5 ? 0 : anySolo ? (P[b + 17] >= 0.5 ? 1 : 0) : 1;
         y.tx = P[b + 4]; y.ty = P[b + 5]; y.tz = P[b + 6];
         y.dupN = 1; y.dupOff = 0; y.dupSpr = 1; y.fold = 0; y.wob = 0; y.crush = 0; y.trLen = 1;
@@ -956,6 +989,8 @@ private:
         if (y.crush) { X = jsRound(X * y.crush) / y.crush; Y = jsRound(Y * y.crush) / y.crush; }
         if (y.jit > 0) { X += (rnd() - 0.5) * y.jit; Y += (rnd() - 0.5) * y.jit; }
         if (y.dash > 0 && bl < 2) { double d = u * y.dash + y.dashPh; d -= std::floor(d); if (d > y.duty) bl = 1; }
+        // Depth darkness (global 535): the far side of a 3D shape is drawn dimmer
+        if (bl == 0 && P[535] > 0) { double d = (1 - Z) * 0.5 * (double)P[535]; d = d > 0.95 ? 0.95 : d; if (d > 0.001) bl = -d; }
         o[0] = (float)X; o[1] = (float)Y; o[2] = (float)bl;
     }
 };

@@ -33,7 +33,8 @@
     return row;
   }
   function toggle(a, label, grp, cls) {
-    var b = btn(label, function () { setParam(a, gp(a) >= 0.5 ? 0 : 1); }, cls);
+    /* switches that show or hide other controls redraw the panel */
+    var b = btn(label, function () { setParam(a, gp(a) >= 0.5 ? 0 : 1); if (a === 66 || a === 501 || a === 522) setTimeout(buildInsp, 0); }, cls);
     var upd = function () { b.setAttribute('aria-pressed', gp(a) >= 0.5 ? 'true' : 'false'); };
     b.setAttribute('aria-label', PARAMS[a].name);
     attachMenu(b, a); bind(a, upd, grp); upd();
@@ -344,6 +345,39 @@
     })(r);
     return h('div', { id: 'reactBox' }, out);
   }
+  /* Global > Voice: pitch, glide and envelope behaviour shared by every layer */
+  function voiceBlock() {
+    var tl = gp(522) >= 0.5;
+    return h('div', { id: 'voiceBox' },
+      slider(513, 'Glide', 'insp', function (v) { return v < 0.0005 ? 'Off' : v.toFixed(2) + ' s'; }),
+      h('div', { class: 'trio' }, toggle(514, 'Glide only legato', 'insp', 'grow'), toggle(518, 'Legato', 'insp', 'grow')),
+      slider(515, 'Tune', 'insp'),
+      h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Octave' }), pick(516, 'vOct', 'Octave', [[-3, '-3'], [-2, '-2'], [-1, '-1'], [0, '0'], [1, '+1'], [2, '+2'], [3, '+3']])),
+      h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Curve' }), pick(520, 'vCurve', 'Envelope curve', [[0, 'Linear'], [1, 'Log (fast)'], [2, 'Exp (slow)']])),
+      slider(517, 'Harmonic', 'insp', function (v) { return '× ' + Math.round(v); }),
+      slider(521, 'Master rate', 'insp', function (v) { return '× ' + v.toFixed(2); }),
+      slider(519, 'Velocity', 'insp'),
+      h('div', { class: 'trio' }, toggle(522, 'Pitch from tempo', 'insp', 'grow')),
+      tl ? slider(523, 'Tempo ×', 'insp', function (v) { return '× ' + (v < 10 ? v.toFixed(2) : Math.round(v)) + ' = ' + (gp(1) / 60 * v).toFixed(1) + ' Hz'; }) : null,
+      note('Glide slides the keyboard pitch to each new note (with Glide only legato, only while another key is still held). Legato keeps the envelopes running when you play a new key over a held one. Tune, Octave, Harmonic and Master rate change the pitch of every layer; Velocity makes softer key presses quieter. Log curve opens the envelopes quickly, Exp curve slowly. Pitch from tempo locks every layer\'s frequency to the tempo times Tempo ×.'));
+  }
+  /* Global > Output: the processing on the final X and Y signal */
+  var STEREO = ['X left, Y right', 'Swapped', 'Mono (X and Y mixed)', 'Mid and side', 'X only', 'Y only'];
+  function outBlock() {
+    return h('div', { id: 'outBox' },
+      slider(524, 'Feedback', 'insp'),
+      slider(525, 'High-pass', 'insp'),
+      slider(526, 'Low-pass', 'insp'),
+      h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Stereo' }), pick(527, 'oStereo', 'Stereo mode', STEREO.map(function (n, i) { return [i, n]; }))),
+      slider(528, 'Rotate', 'insp'),
+      h('div', { class: 'trio' }, toggle(529, 'Soft clipping', 'insp', 'grow')),
+      slider(530, 'Clip level', 'insp'),
+      slider(531, 'DC offset X', 'insp'), slider(532, 'DC offset Y', 'insp'),
+      slider(534, 'Smoothing', 'insp'),
+      slider(533, 'Gain', 'insp', function (v) { return '× ' + v.toFixed(2); }),
+      slider(535, 'Far side dim', 'insp'),
+      note('Feedback sends the output back into itself through a high-pass and a low-pass filter, for trails and echoes in the picture. Rotate turns the whole output. Clip level limits it, hard or (with Soft clipping) with a rounded edge. DC offset moves the picture. Smoothing softens sharp corners and harsh highs. Far side dim draws the far side of 3D shapes dimmer on the scope.'));
+  }
   /* Global > Arpeggiator */
   var ARPMODES = ['Up', 'Down', 'Up and down', 'Down and up', 'Up and down, ends twice', 'Random', 'As played', 'Converge (outside in)', 'Diverge (inside out)', 'Low note between each', 'High note between each'];
   var ARPRATES = ['1/32', '1/16 triplet', '1/16', '1/8 triplet', '1/16 dotted', '1/8', '1/4 triplet', '1/8 dotted', '1/4', '1/4 dotted', '1/2', '1 bar'];
@@ -475,7 +509,7 @@
   function tabMod(body) {
     var b = LB(), L = S.layers[S.sel], k, any = false;
     body.append(sec('Script sliders'));
-    if (L.shape === 'Script' && L.sliders.length) L.sliders.forEach(function (s, i) { body.append(slider(b + 60 + i, s.name, 'insp', sfmt(s), clamp((0 - s.min) / ((s.max - s.min) || 1), 0, 1))); });
+    if (L.shape === 'Script' && L.sliders.length) L.sliders.forEach(function (s, i) { body.append(slider(SLA(S.sel, i), s.name, 'insp', sfmt(s), clamp((0 - s.min) / ((s.max - s.min) || 1), 0, 1))); });
     else body.append(note('Sliders declared in this layer\'s script appear here, for example: slider petals(1, 8, 3);'));
     var dot = h('div', { class: 'dot' }), read = h('span', { class: 'mono dim' });
     var pad = h('div', { class: 'pad', role: 'application', 'aria-label': 'X/Y pad' }, dot);
@@ -531,7 +565,9 @@
       note('Left channel drives X (across), right channel drives Y (up). Auto: the chosen layer draws the incoming signal whenever one arrives and goes back to its own object when it stops. Load Vektur Sonic FX after Vektur Vortex in a host such as AUM, or open both apps side by side. The layer\'s Input gain and Swap settings apply.'),
       h('div', null, Math.round(gp(21)) === 3 ? slider(74, 'Z depth', 'insp') : null,
       Math.round(gp(21)) === 3 ? note('XY shape draws the input purely as a scope picture: left is X, right is Y, both always on, with no help for mono sound. Z depth lifts the picture into depth by the sum of left and right, so turning the layer (Rotate X and Y, or a Spin effect) shows it in 3D.') : null),
+      sec('Voice'), voiceBlock(),
       sec('Arpeggiator'), arpBlock(),
+      sec('Output'), outBlock(),
       sec('Audio react and routes'), reactBlock(),
       note('Audio react listens to the input (the sound coming into Vektur Sonic FX, or the microphone in the app) and splits it into Low, Mid and High bands. Pulse makes a layer swell with the loudness of one band. Routes also take the Mod wheel and Pitch bend, which work with Audio react off. Each Route sends a band to one layer\'s size, rotation (X, Y, Z), position (X, Y, Z), level, or any setting of its eight effects; Amount sets how far and which way. Low band up to and High band from set where the bands split. With Input on Off the layers keep their own shapes and simply react.'),
       sec('Camera'), h('div', { class: 'trio' }, toggle(10, 'Camera on', 'insp', 'grow'), toggle(11, 'L1', 'insp'), toggle(12, 'L2', 'insp'), toggle(13, 'L3', 'insp'), toggle(14, 'L4', 'insp')),
@@ -553,7 +589,9 @@
       h('div', { class: 'trio wrap' }, btn('About', function () { openInfo(true); }, 'grow'))
     );
   }
+  var inspTab = '';
   function buildInsp() {
+    var ob = $('#insp .body'), keep = inspTab === S.tab, st1 = ob ? ob.scrollTop : 0, st2 = $('#insp') ? $('#insp').scrollTop : 0; inspTab = S.tab;
     clearGroup('insp');
     var tabs = [['global', 'Global'], ['layer', 'Layer ' + (S.sel + 1)], ['fx', 'Effects'], ['colour', 'Colour'], ['mod', 'Mod']];
     var body = h('div', { class: 'body' });
@@ -561,6 +599,7 @@
     rc($('#insp'), h('div', { class: 'tabs', role: 'tablist' }, tabs.map(function (t) {
       return h('button', { type: 'button', role: 'tab', 'aria-selected': S.tab === t[0] ? 'true' : 'false', class: S.tab === t[0] ? 'on' : '', onclick: function () { S.tab = t[0]; save(); buildInsp(); } }, t[1]);
     })), body);
+    if (keep) { body.scrollTop = st1; $('#insp').scrollTop = st2; }
   }
 
   /* ---------- code window ---------- */
@@ -576,7 +615,7 @@
       return;
     }
     rc(box, h('div', { class: 'status' + (/^(running · |starting)/.test(st) ? '' : ' err'), role: 'status', text: st }),
-      h('div', null, L.sliders.map(function (s, i) { return slider(LB() + 60 + i, s.name, 'code', sfmt(s), clamp((0 - s.min) / ((s.max - s.min) || 1), 0, 1)); })),
+      h('div', null, L.sliders.map(function (s, i) { return slider(SLA(S.sel, i), s.name, 'code', sfmt(s), clamp((0 - s.min) / ((s.max - s.min) || 1), 0, 1)); })),
       gen ? null : btn('Turn the script off', function () { L.mod = false; sendSource(l); save(); refreshAll(); }, 'wide'), stackUI(l));
   }
   /* a slider that edits one named value in a plain object (used by script pins and stacked scripts) */
@@ -652,7 +691,7 @@
     b = LB(l);
     [0, 1, 2, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 77, 78, 79, 80, 97].forEach(function (o) { out.push([b + o, PARAMS[b + o].name.replace(/^L\d /, '')]); });
     for (s = 0; s < 8; s++) { var t = Math.round(gp(b + 20 + s * 5)); FX[t].p.forEach(function (d, q) { out.push([fxAddr(b, s, q), 'FX' + (s + 1) + ' ' + FX[t].name + ' · ' + d[0]]); }); if (t) out.push([b + 81 + s, 'FX' + (s + 1) + ' ' + FX[t].name + ' · Auto speed']); }
-    if (S.layers[l].shape === 'Script') S.layers[l].sliders.forEach(function (sl, q) { out.push([b + 60 + q, 'Script · ' + sl.name]); });
+    if (S.layers[l].shape === 'Script') S.layers[l].sliders.forEach(function (sl, q) { out.push([SLA(l, q), 'Script · ' + sl.name]); });
     if (S.layers[l].shape === 'Audio input') out.push([b + 19, 'Input gain']);
     return all ? out : out.filter(function (o) { return laneOf(o[0]) < 0; });
   }
@@ -1272,7 +1311,12 @@
       'Destinations, on each of the eight effect slots of each layer: Type · On · P1 · P2 · P3 · P4 · Auto speed. P1 to P4 are the sliders of whichever effect is loaded, top to bottom.',
       'Destinations, script sliders: Script slider 1 to 16 on each layer, in the order the script declares them.',
       'That is 7 global destinations and 97 on each layer, 395 in all.']],
-    ['Keys', ['Keys opens an on-screen keyboard. With a hardware keyboard connected, the keys A W S E D F T G Y H U J K play one octave. Layers with Keytrack follow the note.']]
+    ['Keys', ['Keys opens an on-screen keyboard. With a hardware keyboard connected, the keys A W S E D F T G Y H U J K play one octave. Layers with Keytrack follow the note.']],
+    ['Pitch bend and mod wheel', ['Two wheels sit to the left of the on-screen keyboard. Bend moves the pitch of every layer that follows the keys, over Bend range semitones (Global), and springs back to the middle when you let go. Mod stays where you leave it.', 'A MIDI pitch-bend wheel moves Bend, and MIDI CC 1 (the mod wheel on most keyboards) moves Mod, in the app and in both plug-ins.', 'Neither wheel does anything else on its own: pick Mod wheel or Pitch bend as the source of a Route (Global > Audio react and routes) to make it move an effect setting or a layer\'s rotation or position. Routes from the wheels work with Audio react off.']],
+    ['Arpeggiator', ['Global > Arpeggiator plays the keys you hold one at a time, in time with the tempo. It drives every layer that is not playing its own piano roll. Hold keys on screen, on a MIDI keyboard or from the host.', 'Pattern: Up, Down, Up and down, Down and up, Up and down with both ends played twice, Random, As played (the order you pressed them), Converge (outside in), Diverge (inside out), and Low or High note between each.', 'Rate: 1/32 to one bar, including triplets and dotted notes. Octaves: 1 to 4, going up, down or both ways.', 'Gate: how long each note sounds. Swing: delays every second step. Repeats: plays each step 2, 3 or 4 times quickly. Rests: skips steps at random, the same ones on every pass. Steps: restarts the pattern after that many notes (0 plays the whole pattern).', 'Latch: the pattern keeps playing after you let go, until you play a new chord. Retrigger: every note restarts the envelopes; off, only the first of each group of repeats does.']],
+    ['Voice: glide, tuning and velocity', ['Global > Voice sets how the keyboard pitch moves and how every layer is tuned.', 'Glide slides the pitch from one note to the next over the time you set. With Glide only legato it only slides when you play a new key while still holding the last one; otherwise it jumps. Legato keeps the envelopes running when you play over a held key, so only the pitch changes.', 'Tune (cents), Octave, Harmonic (whole-number multiples of the frequency, for overtones) and Master rate change the pitch of every layer at once.', 'Velocity: how much softer key presses turn the level down. Curve: Linear, Log (the envelope opens quickly) or Exp (it opens slowly and swells).', 'Pitch from tempo: every layer\'s frequency comes from the tempo times Tempo ×, so the picture stays locked to the beat whatever the tempo.']],
+    ['Output: feedback, stereo and clipping', ['Global > Output works on the final X and Y signal, after every layer is mixed.', 'Feedback sends the output back into itself through a High-pass and a Low-pass filter: low settings thicken the line, high settings leave trails and echoes. Stereo: X left and Y right (normal), Swapped, Mono, Mid and side, X only or Y only. Rotate turns the whole picture.', 'Clip level limits the signal; Soft clipping rounds the edge instead of cutting it flat. DC offset X and Y move the picture. Smoothing softens sharp corners and harsh highs. Gain sets the final level.', 'Far side dim draws the far side of 3D shapes dimmer on the scope, so depth reads at a glance. It changes the picture only, not the sound.']],
+    ['Spiral engine and Radar engine', ['Two scripts in Code > Library (Fractals, attractors and warps), each with a preset under Presets > Spirals. Scripts can now have up to 24 sliders.', 'Spiral engine: density (with Snap to whole turns), size, sharpness and its curve, morph between rings, a log spiral and a flower, 3D tilts and depth. Phase, Morph, the tilts, Rotate and the start point each have their own spin speed. Bounce draws out and back in. Size pulse swells it in time with the beat.', 'Radar engine: spokes, laps and direction, flat disc or cylinder, sharpness, bend, inner and outer length and depth, protrude (with an extra up-and-down amount), and Ratio, which bunches the drawing toward the centre or the rim. Return chooses how the beam gets back to the centre. Ring cut lifts the pen between spokes, Phase invert draws every other spoke inward, Spiral layout turns the fan into a spiral, and Tunnel invert turns the depth inside out.']]
   ];
   /* ---------- guided tour: a walk round the screen for a first-time user ----------
      The screen dims except for the part being explained, which stays live, so each step can be tried at once.
@@ -1349,9 +1393,9 @@
     { id: 'objects', title: 'Objects and shapes', try: ['Open Controls > Layer and tap the object name to open the library.', 'Pick Wire head under Figures and creatures, then Tesseract under Solids.', 'Pick Text and type a word: it is drawn by the beam, in 3D.', 'Raise Points for finer detail, or lower it for a rougher, buzzier sound.'],
       show: [['Object library', function () { openLib(); }]],
       topics: ['Objects', 'Added shapes', 'Impossible figures', 'Dancing stick man', 'Text', 'Function plots', 'Blender'] },
-    { id: 'sound', title: 'Playing and the sound', try: ['Tap Keys to show the keyboard and play a few notes.', 'Open Controls > Layer and lengthen Release: notes now fade out slowly.', 'Load a drum preset and try Pitch drop for a kick that falls in pitch.'],
+    { id: 'sound', title: 'Playing and the sound', try: ['Tap Keys to show the keyboard and play a few notes.', 'Open Global > Arpeggiator, switch it on and hold a chord.', 'Set Global > Voice > Glide to 0.2 s and play two keys one after the other.', 'Open Controls > Layer and lengthen Release: notes now fade out slowly.', 'Load a drum preset and try Pitch drop for a kick that falls in pitch.'],
       show: [['Keys', function () { S.ui.keys = true; save(); refreshAll(); }], ['Layer settings', goTab('layer')]],
-      topics: ['Keys', 'Envelope', 'Drums and pitch envelope', 'Sidechain', 'MIDI controllers'] },
+      topics: ['Keys', 'Pitch bend and mod wheel', 'Arpeggiator', 'Voice: glide, tuning and velocity', 'Output: feedback, stereo and clipping', 'Envelope', 'Drums and pitch envelope', 'Sidechain', 'MIDI controllers'] },
     { id: 'effects', title: 'Effects', intro: [['Eight slots per layer', 'Every layer has eight effect slots, applied from top to bottom. Each effect has up to four settings and a Speed that keeps it moving on its own, and a Loops setting to stop after a number of passes. Effects change the picture and the sound together.']],
       try: ['Open Effects and choose Duplicate in slot 1: two copies appear side by side.', 'Raise Count to 9 for three rows of three, then set Z motion to Ripple from centre.', 'In slot 2 choose Explode: the copies break apart into flying pieces and come back.', 'Try Cinematic > Laser etch on a Text layer.'],
       show: [['Effects', goTab('fx')]],
@@ -1359,7 +1403,7 @@
     { id: 'code', title: 'Scripts and live code', intro: [['Drawing with code', 'A script describes the beam\'s path in a few lines of code, and can change with time, the beat and its own sliders. Choose one from the script library, or write your own: the picture updates as you type.']],
       try: ['Tap Code to open the editor beside the scope.', 'In the library choose Attractor, then Trench flight.', 'Move the script\'s sliders, which appear under the code.', 'Change a number in the code and watch the picture follow.'],
       show: [['Code editor', function () { S.ui.code = true; save(); refreshAll(); }]],
-      topics: ['Live code', 'Script library', 'Fractals, attractors, flight and objects', 'Script pins', 'Script stack', 'Scripts from other scope tools'] },
+      topics: ['Live code', 'Script library', 'Fractals, attractors, flight and objects', 'Spiral engine and Radar engine', 'Script pins', 'Script stack', 'Scripts from other scope tools'] },
     { id: 'time', title: 'Timeline, piano roll and automation', try: ['Tap Timeline to open it along the bottom, then Play.', 'Open the piano roll for layer 1 and draw a few notes: drag to draw, double-tap a note to delete it.', 'Add a lane, pick a setting such as Rotate Y, and draw how it changes over the bars.', 'Set a loop round the bars you are working on.'],
       show: [['Timeline', function () { S.ui.timeline = true; save(); refreshAll(); }], ['Piano roll', function () { S.ui.timeline = true; save(); refreshAll(); openRoll(S.sel); }]],
       topics: ['Piano roll', 'Automation', 'Timeline length and zoom', 'Looping a section', 'Keyframes and LFOs', 'LFOs', 'Audio track', 'Program chain'] },

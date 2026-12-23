@@ -315,7 +315,7 @@ private:
         Node* e = mk(EXPR, line); e->a = assign(); expect(";"); return e;
     }
     int addSlider(const std::string& name, double a, double b, double d, int line, int kind = 0) {
-        if (sliders.size() >= 16) err("at most 16 sliders per script", line);
+        if (sliders.size() >= 24) err("at most 24 sliders per script", line);
         if (!(b > a)) b = a + 1;
         d = d < a ? a : d > b ? b : d;
         int g = (int)G.size(); G.push_back(Val(d)); gmap[name] = g; if (kind == 1) { gint.resize(G.size(), false); gint[g] = true; }

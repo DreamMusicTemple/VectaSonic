@@ -327,7 +327,7 @@ function VSEngineFactory() {
       return () => { e(); return false; };
     }
     function addSlider(name, a, b, d, t, kind) {
-      if (sliders.length >= 16) err('at most 16 sliders per script', t);
+      if (sliders.length >= 24) err('at most 24 sliders per script', t);
       if (!(b > a)) b = a + 1;
       d = d < a ? a : d > b ? b : d;
       const g = G.length; G.push(d); gmap.set(name, g); if (kind === 1) gint.add(g);
@@ -438,6 +438,8 @@ function VSEngineFactory() {
   const LOOPN = [0, 1, 2, 4, 8, 16, 32];
   /* knight moves, and an integer hash that gives the same numbers in the C++ engine */
   const KF = [1, 2, 2, 1, -1, -2, -2, -1], KR = [2, 1, -1, -2, -2, -1, 1, 2];
+  /* soft clip: a smooth curve that reaches exactly 1 at 3 */
+  function sclip(x) { return x <= -3 ? -1 : x >= 3 ? 1 : x * (27 + x * x) / (27 + 9 * x * x); }
   function ihash(n) { let h = (n | 0) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0; h = Math.imul(h ^ (h >>> 16), 0x45d9f3b) >>> 0; h = (h ^ (h >>> 16)) >>> 0; return h / 4294967296; }
   /* Layer block (base 100 + 100 * layer): 0 level, 1 freq, 2 phase, 3 points, 4-6 translate, 7-9 rotate, 10-12 scale,
      13-15 colour (UI only), 16 mute, 17 solo, 18 keytrack, 19 input gain, 20-59 eight effect slots (type, on, p1, p2, p3),
@@ -482,6 +484,8 @@ function VSEngineFactory() {
       this.viz = new Float32Array(VB * 14); this.vi = 0;
       /* arpeggiator: keys in the order pressed, keys physically down (for Latch), the step it started on, the last step played */
       this.keys = []; this.phys = []; this.arpK0 = 0; this.arpStep = -1e9; this.arpGate = 0; this.arpSeq = [];
+      /* stage 3: glided keyboard note, velocity, output feedback / smoothing state */
+      this.gn = 60; this.glj = true; this.vel = 1; this.ecv = 0; this.fbx = 0; this.fby = 0; this.fh1 = 0; this.fh2 = 0; this.so1 = 0; this.so2 = 0;
       this.time = 0; this.beat = 0; this.note = 60; this.held = 0; this.mx = 0; this.my = 0; this.regen = 0;
       this.lv = new Float32Array(NL); this.chain = [];
       /* external input (Vektur Vortex): a ring of samples sent from the page, and the auto-detect state */
@@ -561,7 +565,7 @@ function VSEngineFactory() {
         /* per-layer sequenced notes: while a layer is sequenced it sounds only during its notes */
         case 'lnote': L.seq = true; if (m.on) { L.note = m.n; L.held = 1; L.st = 0; L.pe = this.P[198 + m.l * 100]; } else L.held = 0; break;
         case 'lseq': L.seq = !!m.on; if (!L.seq) L.held = 0; break;
-        case 'note': if (m.on) this.noteOn(m.n); else this.noteOff(m.n); break;
+        case 'note': if (m.on) this.noteOn(m.n, typeof m.v === 'number' ? m.v : 1); else this.noteOff(m.n); break;
         case 'allNotesOff': this.held = 0; this.keys.length = 0; this.phys.length = 0; break;
         case 'env': this.mx = m.x; this.my = m.y; break;
         case 'trackBegin': { const n = Math.max(0, Math.min(48000 * 60 * 12, m.n | 0)); this.trN = 0; this.trL = n ? new Float32Array(n) : null; this.trR = n ? new Float32Array(n) : null; this.trSr = m.sr > 0 ? m.sr : 48000; if (n) this.trN = n; break; }
@@ -670,7 +674,7 @@ function VSEngineFactory() {
           for (let i = 0; i < c.sliders.length; i++) {
             const sl = c.sliders[i];
             if (c.camp) { const v = i < 6 ? P[15 + i] : sl.def; c.setSlider(i, v < sl.min ? sl.min : v > sl.max ? sl.max : v); }
-            else if (main && !L.pin) c.setSlider(i, sl.min + (sl.max - sl.min) * P[b + 60 + i]);
+            else if (main && !L.pin) c.setSlider(i, sl.min + (sl.max - sl.min) * P[i < 16 ? b + 60 + i : 540 + li * 8 + i - 16]);
             else { const pv = (main ? L.pv : c.own)[sl.name]; c.setSlider(i, typeof pv === 'number' && isFinite(pv) ? Math.min(sl.max, Math.max(sl.min, pv)) : sl.def); }
           }
           env.mkT = -1; c.frame();
@@ -716,14 +720,18 @@ function VSEngineFactory() {
     setup(L, b, dt, anySolo) {
       const P = this.P, D = Math.PI / 180, time = this.time;
       /* the keyboard (with the pitch-bend wheel, global 28, over a range of global 29 semitones) sets the pitch of layers that follow it */
-      L.inc = P[b + 1] * (P[b + 18] >= 0.5 ? Math.pow(2, ((L.seq ? L.note : this.note) - 60 + P[28] * P[29]) / 12) : 1) / this.sr;
+      /* Voice: Tempo lock (522) takes the frequency from the tempo times Tempo multiply (523); Master rate (521),
+         Harmonic (517), Octave (516) and Tune in cents (515) scale every layer */
+      const f0 = P[522] >= 0.5 ? P[1] / 60 * P[523] : P[b + 1];
+      const pm = P[521] * Math.round(P[517]) * Math.pow(2, Math.round(P[516]) + P[515] / 1200);
+      L.inc = f0 * pm * (P[b + 18] >= 0.5 ? Math.pow(2, ((L.seq ? L.note : this.gn) - 60 + P[28] * P[29]) / 12) : 1) / this.sr;
       /* pitch envelope: each note starts Pitch drop semitones away (98) and glides home over Pitch time (99); drums get their thump from this */
       L.kp = Math.exp(-4 / (this.sr * Math.max(0.001, P[b + 99])));
       /* envelope: gated by the layer's piano-roll notes, or by the keyboard when 'sound only while a key is held' is on; otherwise always open */
       L.gt = L.seq ? L.held : P[501] >= 0.5 ? this.arpGate : P[6] >= 0.5 ? (this.held > 0 ? 1 : 0) : 1;
       L.ka = 1 / (Math.max(0.0005, P[b + 77]) * this.sr); L.kd = 1 - Math.exp(-4 / (this.sr * Math.max(0.002, P[b + 78])));
       L.kr = 1 - Math.exp(-4 / (this.sr * Math.max(0.002, P[b + 80]))); L.sus = P[b + 79];
-      L.lvl = P[b]; L.phs = P[b + 2] / 360; L.gin = P[b + 19]; L.swap = P[b + 76] >= 0.5 ? 1 : 0;
+      L.lvl = P[b] * (L.seq ? 1 : 1 - P[519] * (1 - this.vel)); L.phs = P[b + 2] / 360; L.gin = P[b + 19]; L.swap = P[b + 76] >= 0.5 ? 1 : 0;
       L.act = P[b + 16] >= 0.5 ? 0 : anySolo ? (P[b + 17] >= 0.5 ? 1 : 0) : 1;
       L.tx = P[b + 4]; L.ty = P[b + 5]; L.tz = P[b + 6];
       L.dupN = 1; L.dupOff = 0; L.dupSpr = 1; L.fold = 0; L.wob = 0; L.crush = 0; L.trLen = 1;
@@ -1082,6 +1090,8 @@ function VSEngineFactory() {
       if (L.crush) { X = Math.round(X * L.crush) / L.crush; Y = Math.round(Y * L.crush) / L.crush; }
       if (L.jit > 0) { X += (Math.random() - 0.5) * L.jit; Y += (Math.random() - 0.5) * L.jit; }
       if (L.dash > 0 && bl < 2) { let d = u * L.dash + L.dashPh; d -= Math.floor(d); if (d > L.duty) bl = 1; }
+      /* Depth darkness (global 535): the far side of a 3D shape is drawn dimmer; a negative blank value carries the dimming to the scope */
+      if (bl === 0 && this.P[535] > 0) { let d = (1 - Z) * 0.5 * this.P[535]; d = d > 0.95 ? 0.95 : d; if (d > 0.001) bl = -d; }
       const o = this.o; o[0] = X; o[1] = Y; o[2] = bl;
     }
     /* Audio react (globals 66 to 98): the input is split into low, mid and high bands; each band's loudness (and the
@@ -1122,14 +1132,18 @@ function VSEngineFactory() {
         else if (tg <= 39) { const fs = (tg - 8) >> 2, pi = (tg - 8) & 3, a = pi < 3 ? b + 20 + fs * 5 + 2 + pi : b + 89 + fs; P[a] += v; clampP(a, 0, 1); }
       }
     }
-    noteOn(nn) {
-      const P = this.P, arp = P[501] >= 0.5;
+    noteOn(nn, vel) {
+      const P = this.P, arp = P[501] >= 0.5, was = this.phys.length;
+      this.vel = vel === undefined ? 1 : vel < 0 ? 0 : vel > 1 ? 1 : vel;
+      /* Glide (513) in Legato mode (514) only slides between overlapping keys; Legato (518) keeps the envelopes running */
+      if (P[514] >= 0.5 && was === 0) this.glj = true;
       if (arp && P[508] >= 0.5 && !this.phys.length) this.keys.length = 0;   /* Latch: a new chord replaces the held one */
       if (this.phys.indexOf(nn) < 0 && this.phys.length < 32) this.phys.push(nn);
       if (this.keys.indexOf(nn) < 0 && this.keys.length < 32) { if (!this.keys.length) { this.arpK0 = -1; this.arpStep = -1e9; } this.keys.push(nn); }
       this.held++;
       if (arp) return;
       this.note = nn;
+      if (P[518] >= 0.5 && was > 0) return;
       for (let i = 0; i < NL; i++) if (!this.L[i].seq) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; }
     }
     noteOff(nn) {
@@ -1187,6 +1201,10 @@ function VSEngineFactory() {
       for (let a = 0; a < NP; a++) { const d = T[a] - Q[a]; if (d !== 0) Q[a] = d < 1e-6 && d > -1e-6 ? T[a] : Q[a] + d * k; }
       P.set(Q);
       this.arpTick();
+      /* Glide: the keyboard note slides to each new note over Glide time (global 513) */
+      if (P[513] <= 0.0005 || this.glj) { this.gn = this.note; this.glj = false; }
+      else this.gn += (this.note - this.gn) * (1 - Math.exp(-n / (this.sr * P[513])));
+      this.ecv = Math.round(P[520]);
       for (let i = 0; i < 4; i++) {
         const o = this.lfo[i]; if (!o.on || !o.dests.length) continue;
         let ph, cyc;
@@ -1255,6 +1273,11 @@ function VSEngineFactory() {
       /* a mono input (left = right) would only draw a diagonal line; Y becomes the same sound a quarter cycle of the
          drawing layer's frequency later, so a sine draws a circle and real sounds draw loops */
       const mf = P[100 + xl * 100 + 1], mD = Math.max(4, Math.min(2000, Math.round(sr / (4 * (mf > 1 ? mf : 1)))));
+      /* Output (globals 524 to 534): feedback through high- and low-pass filters, stereo mode, rotate, DC offset,
+         soft or hard clipping at Clip level, smoothing, then gain */
+      const fbA = P[524], ah = 1 - Math.exp(-TAU * P[525] / sr), al = 1 - Math.exp(-TAU * P[526] / sr);
+      const stm = Math.round(P[527]), rot = P[528] * Math.PI / 180, rc = Math.cos(rot), rs = Math.sin(rot);
+      const scl = P[529] >= 0.5, cl = P[530], dcx = P[531], dcy = P[532], og = P[533], smk = 1 - P[534] * 0.98;
       for (let i = 0; i < n; i++) {
         const t = this.time + i / sr, vi = this.vi;
         let ea = 0, eb = 0;
@@ -1296,7 +1319,8 @@ function VSEngineFactory() {
             if (L.gt) { if (L.st === 0) { L.genv += L.ka; if (L.genv >= 1) { L.genv = 1; L.st = 1; } } else L.genv += (L.sus - L.genv) * L.kd; }
             else { L.st = 0; L.genv += (0 - L.genv) * L.kr; }
             L.jg += ((L.hide ? 0 : 1) - L.jg) * 0.03;
-            const g = L.lvl * master * L.fade * L.genv * L.jg; x *= g; y *= g;
+            const ge = this.ecv === 1 ? Math.sqrt(L.genv) : this.ecv === 2 ? L.genv * L.genv : L.genv;
+            const g = L.lvl * master * L.fade * ge * L.jg; x *= g; y *= g;
             if (L.mkOn) { const q = ((L.ph * 256) | 0) & 255; L.mk[q * 2] = x; L.mk[q * 2 + 1] = y; }
             const ms = tm[l];
             if (ms >= 0) {
@@ -1321,6 +1345,21 @@ function VSEngineFactory() {
           viz[v] = x; viz[v + VB] = y; viz[v + 2 * VB] = bl;
           if ((L.act && L.onn) || xin) { sl += x; sr2 += y; }
         }
+        if (fbA > 0) { sl += fbA * this.fbx; sr2 += fbA * this.fby; }
+        if (stm !== 0) {
+          const a = sl, c = sr2;
+          if (stm === 1) { sl = c; sr2 = a; } else if (stm === 2) { sl = (a + c) * 0.5; sr2 = sl; }
+          else if (stm === 3) { sl = (a + c) * 0.7071067811865476; sr2 = (a - c) * 0.7071067811865476; } else if (stm === 4) sr2 = a; else sl = c;
+        }
+        if (rot !== 0) { const a = sl; sl = a * rc - sr2 * rs; sr2 = a * rs + sr2 * rc; }
+        if (dcx !== 0) sl += dcx;
+        if (dcy !== 0) sr2 += dcy;
+        if (scl) { sl = cl * sclip(sl / cl); sr2 = cl * sclip(sr2 / cl); }
+        else { sl = sl > cl ? cl : sl < -cl ? -cl : sl; sr2 = sr2 > cl ? cl : sr2 < -cl ? -cl : sr2; }
+        if (smk < 1) { this.so1 += (sl - this.so1) * smk; this.so2 += (sr2 - this.so2) * smk; sl = this.so1; sr2 = this.so2; } else { this.so1 = sl; this.so2 = sr2; }
+        if (fbA > 0) { this.fh1 += (sl - this.fh1) * ah; this.fh2 += (sr2 - this.fh2) * ah; this.fbx += (sl - this.fh1 - this.fbx) * al; this.fby += (sr2 - this.fh2 - this.fby) * al; }
+        else { this.fbx = 0; this.fby = 0; this.fh1 = 0; this.fh2 = 0; }
+        if (og !== 1) { sl *= og; sr2 *= og; }
         sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2;
         viz[12 * VB + vi] = sl; viz[13 * VB + vi] = sr2;
         /* playing along: the track is heard with the layers, but the scope shows the layers */

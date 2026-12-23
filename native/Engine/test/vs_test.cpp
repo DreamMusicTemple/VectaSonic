@@ -43,7 +43,7 @@ int main(int argc, char** argv) {
         else if (c == "beat") { double v; in >> v; e->setBeat(v); }
         else if (c == "lnote") { int l, on; double n; in >> l >> on >> n; e->layerNote(l, on != 0, n); }
         else if (c == "lseq") { int l, on; in >> l >> on; e->layerSeq(l, on != 0); }
-        else if (c == "note") { int on; double n; in >> on >> n; if (on) e->noteOn(n); else e->noteOff(n); }
+        else if (c == "note") { int on; double n, v; in >> on >> n >> v; if (on) e->noteOn(n, v); else e->noteOff(n); }
         else if (c == "env") { double x, y; in >> x >> y; e->setMouse(x, y); }
         else if (c == "lfo") { int i; Lfo q; in >> i >> q.on >> q.shape >> q.bi >> q.sync >> q.hz >> q.beats >> q.nd; for (int k = 0; k < q.nd; k++) { int lg, ds; in >> q.dests[k].a >> q.dests[k].amt >> q.dests[k].min >> q.dests[k].max >> lg >> q.dests[k].pow >> ds; q.dests[k].log = lg; q.dests[k].disc = ds; } e->setLfo(i, q); }
         else if (c == "grid") { int l, s, n; in >> l >> s >> n; std::vector<int> q(n); for (int i = 0; i < n; i++) in >> q[i]; e->setGrid(l, s, q); }

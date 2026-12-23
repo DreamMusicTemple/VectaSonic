@@ -2728,6 +2728,9 @@ vec2 point(float t) {
 // and Curve multiply sharpens that change. Morph moves the profile from even rings (0) to a widening log spiral
 // (0.5) to a flower (1). Phase turns it; Sub phase moves where each pass starts along the arm.
 // Each of Phase, Morph, Tilt X and Tilt Y has a Spin speed, in turns per second, that keeps it moving on its own.
+// Rotate turns the whole spiral in the screen; Sub spin keeps the start point travelling along the arm.
+// Bounce draws out and back in every cycle (a triangle ramp) instead of jumping back to the centre.
+// Size pulse swells the spiral Pulse rate times per beat.
 slider density(0.5, 32, 6);
 slider snap(0, 1, 0);           // 1: whole turns only
 slider phase(0, 1, 0);          // turns
@@ -2744,13 +2747,22 @@ slider tiltXSpin(-2, 2, 0);
 slider tiltY(-1, 1, 0);
 slider tiltYSpin(-2, 2, 0);
 slider zDepth(-1, 1, 0);        // the arm rises out of the screen as it widens: a cone
-float ph = 0; float mo = 0; float tx = 0; float ty = 0; float D = 6;
+slider rotate(0, 1, 0);         // turns
+slider rotateSpin(-4, 4, 0);    // turns per second
+slider subSpin(-4, 4, 0);       // turns of the start point per second
+TOGGLE(bounce);
+slider sizePulse(0, 1, 0);
+slider pulseRate(0, 8, 1);      // swells per beat
+float ph = 0; float mo = 0; float tx = 0; float ty = 0; float D = 6; float ro = 0; float sp = 0; float sz = 1;
 void frame() {
+  ro = fract(ro + rotateSpin * dt); sp = fract(sp + subSpin * dt);
+  sz = 1 - sizePulse * (0.5 - 0.5 * cos(TAU * beat * pulseRate));
   ph = fract(ph + phaseSpin * dt); mo = fract(mo + morphSpin * dt * 0.5); tx = fract(tx + tiltXSpin * dt * 0.5); ty = fract(ty + tiltYSpin * dt * 0.5);
   D = snap > 0.5 ? max(1, floor(density + 0.5)) : density;
 }
 vec3 point(float t) {
-  float u = fract(t / TAU + subPhase);
+  float u = fract(t / TAU + subPhase + sp);
+  if (bounce > 0.5) { u = u < 0.5 ? u * 2 : 2 - u * 2; }
   float m = fract(morph + mo * 2);
   m = m > 1 ? 2 - m : m;
   /* the radius along the arm: even rings, widening log spiral, or a flower */
@@ -2764,7 +2776,9 @@ vec3 point(float t) {
   float e = 1 / (1 + k * 6);      // 1 is round; toward 0 it squares off
   float c = cos(a); float s = sin(a);
   float x = sign(c) * pow(abs(c), e); float y = sign(s) * pow(abs(s), e);
-  vec3 p = vec3(x * r, y * r, (r - 0.5) * zDepth) * size;
+  vec3 p = vec3(x * r, y * r, (r - 0.5) * zDepth) * size * sz;
+  vec2 q = rot(vec2(p.x, p.y), TAU * (rotate + ro));
+  p = vec3(q.x, q.y, p.z);
   p = rotx(p, PI * (tiltX + tx * 2));
   p = roty(p, PI * (tiltY + ty * 2));
   return p;
@@ -2776,6 +2790,9 @@ vec3 point(float t) {
 // Inner and Outer set where each spoke starts and ends; Inner Z and Outer Z lift each end into depth (swap them to
 // turn the tunnel inside out). Protrude pushes the far ends outward. Return chooses how the beam gets back to the
 // centre: 0 jumps (pen lifted), 1 runs back along the spoke, 2 spirals back in, 3 draws rings only (no spokes).
+// Ratio bunches the drawing toward the centre (above 1) or the rim (below 1). Protrude Y adds to Protrude up and down only.
+// Ring cut lifts the pen between spokes or rings. Phase invert draws every other spoke inward, a zigzag with no return.
+// Spiral layout widens each spoke after the last, so the fan becomes a spiral. Tunnel invert turns the depth inside out.
 slider spokes(1, 64, 12);
 slider laps(1, 8, 1);
 slider direction(-1, 1, 1);
@@ -2792,6 +2809,12 @@ slider innerZ(-1, 1, 0);
 slider outerZ(-1, 1, 0);
 slider protrude(0, 1, 0);
 slider ret(0, 3, 0);
+slider ratio(0.25, 4, 1);
+slider protrudeY(-1, 1, 0);
+TOGGLE(ringCut);
+TOGGLE(phaseInv);
+TOGGLE(spiralLayout);
+TOGGLE(tunnelInv);
 float ph = 0; float N = 12; float R = 0;
 void frame() { ph = fract(ph + phaseSpin * dt); N = max(1, floor(spokes + 0.5)); R = floor(ret + 0.5); }
 vec2 sq(float a, float k) {
@@ -2808,17 +2831,23 @@ vec3 point(float t) {
   float a0 = TAU * (sd * i / N + phase + ph);
   float go = f; float back = 0;
   if (R > 0.5 && R < 2.5) { go = f < 0.5 ? f * 2 : 2 - f * 2; back = f < 0.5 ? 0 : 1; }
-  if (R < 0.5 && f > 0.92) { pen = 0; }
+  if (phaseInv > 0.5 && fract(i * 0.5) > 0.25) { go = 1 - go; }
+  if ((R < 0.5 && phaseInv < 0.5) || ringCut > 0.5) { if (f > 0.92) { pen = 0; } }
+  go = pow(go, ratio);
   float a = a0 + bend * go * 1.2 + (R > 1.5 && R < 2.5 && back > 0.5 ? sd * TAU * (1 - go) / N : 0);
   float r = mix(inner, outer, go);
-  if (R > 2.5) { r = mix(inner, outer, fract(i / max(1, N - 1))); a = a0 + TAU * sd * f / N; }
+  if (R > 2.5) { r = mix(inner, outer, pow(fract(i / max(1, N - 1)), ratio)); a = a0 + TAU * sd * f / N; }
+  if (spiralLayout > 0.5) { r = r * (0.25 + 0.75 * (i + go) / (N * L)); }
   float k = sharp * clamp(0.5 + 0.5 * sharpCurve * (2 * go - 1) + 0.5 * (1 - abs(sharpCurve)), 0, 1);
   vec2 d = sq(a, k);
   float pr = 1 + protrude * go * go;
+  float py = 1 + (protrude + protrudeY) * go * go;
   float z = mix(innerZ, outerZ, go);
+  if (tunnelInv > 0.5) { z = mix(outerZ, innerZ, go); }
+  float tw = tunnelInv > 0.5 ? -0.6 : 0.6;
   /* flat: a disc with depth; cylinder: every spoke stands up the wall of a tube of the outer radius */
-  vec3 disc = vec3(d.x * r * pr, d.y * r * pr, z);
-  vec3 tube = vec3(d.x * outer * pr, (go * 2 - 1) * (outer - inner + 0.2), z + d.y * outer * 0.6);
+  vec3 disc = vec3(d.x * r * pr, d.y * r * py, z);
+  vec3 tube = vec3(d.x * outer * pr, (go * 2 - 1) * (outer - inner + 0.2) * py / pr, z + d.y * outer * tw);
   return tube + (disc - tube) * flat;
 }
 ` },

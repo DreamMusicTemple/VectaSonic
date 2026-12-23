@@ -100,7 +100,7 @@ struct Kernel : vs::Host {
     void midi(const uint8_t *d, int len) {
         if (len < 2) return;
         const uint8_t st = d[0] & 0xF0;
-        if (st == 0x90 && len > 2 && d[2] > 0) engine->noteOn(d[1]);
+        if (st == 0x90 && len > 2 && d[2] > 0) engine->noteOn(d[1], d[2] / 127.0);
         else if (st == 0x80 || (st == 0x90 && len > 2 && d[2] == 0)) engine->noteOff(d[1]);
         else if (st == 0xB0 && len > 2) {
             if (d[1] == 123 || d[1] == 120) engine->allNotesOff();
@@ -215,6 +215,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
     AUParameterTree *_tree;
     NSMutableDictionary<NSString *, NSDictionary *> *_cache;   // latest message of each kind, to rebuild the engine
     NSMutableData *_allParams;                   // 600 floats: the current value of every parameter
+    NSMutableData *_ranges;                      // 600 x (min, max, default), so a state saved by an older version is repaired on load
     NSMutableData *_scopeOut;                    // reused for every delivery: no allocation per frame once grown
     double _scopeAgeMs;
     NSUInteger _scopeDelivered;
@@ -276,6 +277,9 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
     NSArray *list = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
     NSMutableArray<AUParameterNode *> *nodes = [NSMutableArray array];
     float *all = (float *)_allParams.mutableBytes;
+    _ranges = [NSMutableData dataWithLength:vs::NP * 3 * sizeof(float)];
+    float *rg = (float *)_ranges.mutableBytes;
+    for (int a = 0; a < vs::NP; a++) { rg[a * 3] = -INFINITY; rg[a * 3 + 1] = INFINITY; rg[a * 3 + 2] = 0; }
     for (NSDictionary *p in list) {
         if (![p isKindOfClass:NSDictionary.class]) continue;
         AUParameterAddress address = (AUParameterAddress)[p[@"address"] unsignedLongLongValue];
@@ -289,6 +293,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
                                                                valueStrings:nil dependentParameters:nil];
         param.value = [p[@"def"] floatValue];
         all[address] = [p[@"def"] floatValue];
+        rg[address * 3] = [p[@"min"] floatValue]; rg[address * 3 + 1] = [p[@"max"] floatValue]; rg[address * 3 + 2] = [p[@"def"] floatValue];
         [nodes addObject:param];
     }
     _tree = [AUParameterTree createTreeWithChildren:nodes];
@@ -592,7 +597,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
         } else if ([t isEqualToString:@"lseq"] && layerOK) {
             e->layerSeq(l, truthy(m[@"on"]));
         } else if ([t isEqualToString:@"note"]) {
-            if (truthy(m[@"on"])) e->noteOn(numberFrom(m[@"n"], 60)); else e->noteOff(numberFrom(m[@"n"], 60));
+            if (truthy(m[@"on"])) e->noteOn(numberFrom(m[@"n"], 60), m[@"v"] ? numberFrom(m[@"v"], 1) : 1); else e->noteOff(numberFrom(m[@"n"], 60));
         } else if ([t isEqualToString:@"allNotesOff"]) {
             e->allNotesOff();
         } else if ([t isEqualToString:@"env"]) {
@@ -691,7 +696,12 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
     NSDictionary *own = fullState[@"vectasonic"];
     if (![own isKindOfClass:NSDictionary.class]) return;
     NSData *params = own[@"params"];
-    if ([params isKindOfClass:NSData.class] && params.length >= vs::NP * sizeof(float)) memcpy(_allParams.mutableBytes, params.bytes, vs::NP * sizeof(float));
+    if ([params isKindOfClass:NSData.class] && params.length >= vs::NP * sizeof(float)) {
+        memcpy(_allParams.mutableBytes, params.bytes, vs::NP * sizeof(float));
+        // a project saved by an older version has 0 where newer settings now live (Master rate, Harmonic, Clip level...): use their defaults
+        float *all = (float *)_allParams.mutableBytes; const float *rg = (const float *)_ranges.bytes;
+        if (rg) for (int a = 0; a < vs::NP; a++) if (!std::isfinite(all[a]) || all[a] < rg[a * 3] || all[a] > rg[a * 3 + 1]) all[a] = rg[a * 3 + 2];
+    }
     if ([own[@"messages"] isKindOfClass:NSDictionary.class]) _cache = [own[@"messages"] mutableCopy];
     [self replayCache];
     NSString *json = own[@"interface"];

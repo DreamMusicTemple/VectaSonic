@@ -77,6 +77,31 @@
   P(510, 'arp.rests', 'Arp rests', 0, 1, 0, { pct: 1, short: 'Rests' });
   P(511, 'arp.steps', 'Arp steps', 0, 16, 0, { disc: 1, dec: 0, short: 'Steps' });
   P(512, 'arp.retrigger', 'Arp retrigger', 0, 1, 1, { bool: 1, short: 'Retrigger' });
+  P(513, 'voice.glide', 'Glide time', 0, 2, 0, { unit: ' s', dec: 2, short: 'Glide' });
+  P(514, 'voice.glideLegato', 'Glide only when legato', 0, 1, 0, { bool: 1, short: 'Legato glide' });
+  P(515, 'voice.tune', 'Tune', -100, 100, 0, { unit: ' cents', dec: 0, short: 'Tune' });
+  P(516, 'voice.octave', 'Octave', -3, 3, 0, { disc: 1, dec: 0, short: 'Octave' });
+  P(517, 'voice.harmonic', 'Harmonic', 1, 16, 1, { disc: 1, dec: 0, short: 'Harmonic' });
+  P(518, 'voice.legato', 'Legato', 0, 1, 0, { bool: 1, short: 'Legato' });
+  P(519, 'voice.velocity', 'Velocity to level', 0, 1, 0, { pct: 1, short: 'Velocity' });
+  P(520, 'voice.curve', 'Envelope curve', 0, 2, 0, { disc: 1, dec: 0, short: 'Curve' });
+  P(521, 'voice.masterRate', 'Master rate', 0.25, 4, 1, { log: 1, dec: 2, unit: '×', short: 'Master rate' });
+  P(522, 'tempo.lock', 'Pitch from tempo', 0, 1, 0, { bool: 1, short: 'Tempo lock' });
+  P(523, 'tempo.multiply', 'Tempo multiply', 0.25, 512, 32, { log: 1, dec: 2, unit: '×', short: 'Tempo ×' });
+  P(524, 'out.feedback', 'Feedback', 0, 0.95, 0, { pct: 1, short: 'Feedback' });
+  P(525, 'out.feedbackHP', 'Feedback high-pass', 5, 2000, 5, { unit: ' Hz', log: 1, dec: 0, short: 'FB high-pass' });
+  P(526, 'out.feedbackLP', 'Feedback low-pass', 100, 20000, 20000, { unit: ' Hz', log: 1, dec: 0, short: 'FB low-pass' });
+  P(527, 'out.stereo', 'Stereo mode', 0, 5, 0, { disc: 1, dec: 0, short: 'Stereo' });
+  P(528, 'out.rotate', 'Output rotate', -180, 180, 0, { unit: '°', dec: 0, short: 'Rotate' });
+  P(529, 'out.softClip', 'Soft clipping', 0, 1, 0, { bool: 1, short: 'Soft clip' });
+  P(530, 'out.clipLevel', 'Clip level', 0.1, 1, 1, { pct: 1, short: 'Clip level' });
+  P(531, 'out.dcX', 'DC offset X', -1, 1, 0, { dec: 2, short: 'DC X' });
+  P(532, 'out.dcY', 'DC offset Y', -1, 1, 0, { dec: 2, short: 'DC Y' });
+  P(533, 'out.gain', 'Output gain', 0.1, 4, 1, { dec: 2, unit: '×', short: 'Gain' });
+  P(534, 'out.smooth', 'Smoothing', 0, 1, 0, { pct: 1, short: 'Smoothing' });
+  P(535, 'scope.depthShade', 'Far side dim', 0, 1, 0, { pct: 1, short: 'Depth darkness' });
+  /* script sliders 17 to 24 of each layer live at 540 + layer * 8 (the layer block has room for 16) */
+  for (var xl0 = 0; xl0 < 4; xl0++) for (var xs0 = 0; xs0 < 8; xs0++) P(540 + xl0 * 8 + xs0, 'layer' + (xl0 + 1) + '.script' + (17 + xs0), 'L' + (xl0 + 1) + ' Script slider ' + (17 + xs0), 0, 1, 0.5, { short: 'Script slider ' + (17 + xs0), layer: xl0, script: 16 + xs0 });
   for (var rm0 = 0; rm0 < 6; rm0++) {
     P(75 + rm0 * 4, 'react.route' + (rm0 + 1) + '.band', 'React ' + (rm0 + 1) + ' band', 0, 6, 0, { disc: 1, dec: 0, short: 'Band' });
     P(76 + rm0 * 4, 'react.route' + (rm0 + 1) + '.layer', 'React ' + (rm0 + 1) + ' layer', 1, 4, 1, { disc: 1, dec: 0, short: 'Layer' });
@@ -236,6 +261,8 @@
   function save() { sendSong(); clearTimeout(saveT); saveT = setTimeout(function () { var j = JSON.stringify(S); try { localStorage.setItem(KEY, j); } catch (e) { /* ignore */ } if (hostBridge) try { hostBridge.postMessage({ t: 'state', json: j }); hostBridge.postMessage({ t: 'shared', json: JSON.stringify({ user: S.user, midi: S.midi }) }); } catch (e) { /* host not listening */ } }, 800); }
   function gp(a) { return S.params[a]; }
   function LB(l) { return 100 + (l === undefined ? S.sel : l) * 100; }
+  /* address of script slider i (0 to 23) of layer l */
+  function SLA(l, i) { if (l === undefined) l = S.sel; return i < 16 ? 100 + l * 100 + 60 + i : 540 + l * 8 + i - 16; }
 
   /* ---------- bindings: controls that mirror a parameter ---------- */
   var binds = {};
@@ -496,9 +523,9 @@
       L.status = m.ok ? 'running' : m.err; if (m.ok) L.kind = m.kind;
       if (m.ok) {
         /* a factory preset may set slider values before the script has reported its sliders: keep those once */
-        var old = {}, keep = L.sv === true; L.sv = false; (L.sliders || []).forEach(function (s, i) { old[s.name] = gp(LB(m.l) + 60 + i); });
+        var old = {}, keep = L.sv === true; L.sv = false; (L.sliders || []).forEach(function (s, i) { old[s.name] = gp(SLA(m.l, i)); });
         L.sliders = m.sliders;
-        m.sliders.forEach(function (s, i) { setParam(LB(m.l) + 60 + i, old[s.name] !== undefined ? old[s.name] : keep ? gp(LB(m.l) + 60 + i) : (s.def - s.min) / ((s.max - s.min) || 1), true); });
+        m.sliders.forEach(function (s, i) { setParam(SLA(m.l, i), old[s.name] !== undefined ? old[s.name] : keep ? gp(SLA(m.l, i)) : (s.def - s.min) / ((s.max - s.min) || 1), true); });
       }
       hooks.script(m.l);
     }
@@ -649,7 +676,7 @@
       if (bs >= 0 && buf[bs + i] > 1.5) { q = 5 * 8 + hb; s = seg[q] || (seg[q] = new Float32Array(VB * 4)); k = cnt[q]++ * 4; s[k] = x; s[k + 1] = y; s[k + 2] = x + 0.5; s[k + 3] = y; }
       else if (ok) {
         if (bs >= 0 && buf[bs + i] > 0.5) b = blankOn ? (an > 0.6 ? 6 : -1) : 5;
-        else { var a = 1 / (1 + (Math.abs(x - px) + Math.abs(y - py)) * bk); b = Math.min(5, (a * 6) | 0); }
+        else { var a = 1 / (1 + (Math.abs(x - px) + Math.abs(y - py)) * bk); b = Math.min(5, (a * 6) | 0); if (bs >= 0 && buf[bs + i] < 0) { b = buf[bs + i] < -0.85 ? -1 : Math.round(b * (1 + buf[bs + i])); } }
         if (b >= 0) { q = b * 8 + hb; s = seg[q] || (seg[q] = new Float32Array(VB * 4)); k = cnt[q]++ * 4; s[k] = px; s[k + 1] = py; s[k + 2] = x; s[k + 3] = y; }
       }
       px = x; py = y; ok = true;
