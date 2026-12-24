@@ -413,12 +413,12 @@ public:
         const bool trMix = trOn && trMode != 1, trDraw = trOn && trMode >= 1; const double trStep = trSr / sr;
         if (trOn) { const double rp0 = (tbeat - P[26]) * 60 / P[1] * trSr; if (std::fabs(rp0 - trExp) > 64) trFade = 0; trRp = rp0; }
         // in Auto, while the sound is moving the shapes (Audio react, or a layer's React), it does not also replace a layer
-        const bool rIn = P[66] >= 0.5 || P[572] >= 0.5 || P[575] >= 0.5 || P[578] >= 0.5 || P[581] >= 0.5;
+        const bool rIn = P[66] >= 0.5 || P[539] >= 0.5 || P[572] >= 0.5 || P[575] >= 0.5 || P[578] >= 0.5 || P[581] >= 0.5;
         const int xm = (int)jsRound(P[21]), xl = std::min(3, std::max(0, (int)jsRound(P[22]) - 1)); const double hold = sr * 0.6;
         // mono input (left = right): Y becomes the same sound a quarter cycle of the drawing layer's frequency later
         const double mf = P[100 + xl * 100 + 1]; const int mD = std::max(4, std::min(2000, (int)jsRound(sr / (4 * (mf > 1 ? mf : 1)))));
         // Output (globals 524 to 534): feedback, stereo mode, rotate, DC offset, clipping, smoothing, gain
-        const int mon = (int)jsRound(P[539]); const double mlv = P[584];
+        const int mon = (int)jsRound(P[539]); const double mlv = P[584], slv = P[585];
         const int osK = jsRound(P[536]) >= 2 ? 4 : jsRound(P[536]) >= 1 ? 2 : 1;
         if (osK > 1 && osK != osKc) { osKc = osK; osCoef(osc, 0.42 / osK); for (int l = 0; l < NL; l++) std::fill(L[l].osz, L[l].osz + 8, 0.0); } else if (osK == 1) osKc = 1;
         const bool zdf = P[535] > 0 && (P[537] < 19999 || P[538] > 0); const double zla = P[537] < 19999 ? 1 - std::exp(-TAU * (double)P[537] / sr) : 1, zha = P[538] > 0 ? 1 - std::exp(-TAU * (double)P[538] / sr) : 0;
@@ -528,8 +528,9 @@ public:
             sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2;
             vizBuf[12 * VB + vi] = (float)sl; vizBuf[13 * VB + vi] = (float)sr2;
             // Sound (global 539): 0 the shapes, 1 the input, 2 both (input at Input level, 584); the scope shows the shapes
-            if (mon != 0) {
-                if (mon == 1) { sl = ia * mlv; sr2 = ib * mlv; } else { sl += ia * mlv; sr2 += ib * mlv; }
+            // Shape level (585): how loud the shapes are, without changing their size on the scope
+            if (mon != 0 || slv != 1) {
+                if (mon == 1) { sl = ia * mlv; sr2 = ib * mlv; } else if (mon == 2) { sl = sl * slv + ia * mlv; sr2 = sr2 * slv + ib * mlv; } else { sl *= slv; sr2 *= slv; }
                 sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2;
             }
             if (trMix) { sl += ta * trVol; sr2 += tb * trVol; sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2; }

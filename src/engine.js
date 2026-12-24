@@ -1384,14 +1384,14 @@ function VSEngineFactory() {
       if (trOn) { const rp0 = (this.tbeat - P[26]) * 60 / P[1] * this.trSr; if (Math.abs(rp0 - this.trExp) > 64) this.trFade = 0; this.trRp = rp0; }
       /* Global > Input: 0 off, 1 auto (the chosen layer draws the input while a signal arrives), 2 always */
       /* in Auto, while the sound is moving the shapes (Audio react, or a layer's React), it does not also replace a layer */
-      const rIn = P[66] >= 0.5 || P[572] >= 0.5 || P[575] >= 0.5 || P[578] >= 0.5 || P[581] >= 0.5;
+      const rIn = P[66] >= 0.5 || P[539] >= 0.5 || P[572] >= 0.5 || P[575] >= 0.5 || P[578] >= 0.5 || P[581] >= 0.5;
       const xm = Math.round(P[21]), xl = Math.min(3, Math.max(0, Math.round(P[22]) - 1)), hold = sr * 0.6;
       /* a mono input (left = right) would only draw a diagonal line; Y becomes the same sound a quarter cycle of the
          drawing layer's frequency later, so a sine draws a circle and real sounds draw loops */
       const mf = P[100 + xl * 100 + 1], mD = Math.max(4, Math.min(2000, Math.round(sr / (4 * (mf > 1 ? mf : 1)))));
       /* Output (globals 524 to 534): feedback through high- and low-pass filters, stereo mode, rotate, DC offset,
          soft or hard clipping at Clip level, smoothing, then gain */
-      const mon = Math.round(P[539]), mlv = P[584];
+      const mon = Math.round(P[539]), mlv = P[584], slv = P[585];
       const osK = Math.round(P[536]) >= 2 ? 4 : Math.round(P[536]) >= 1 ? 2 : 1;
       if (osK > 1 && osK !== this.osKc) { this.osKc = osK; osCoef(this.osc, 0.42 / osK); for (let l = 0; l < NL; l++) Ls[l].osz.fill(0); } else if (osK === 1) this.osKc = 1;
       const zdf = P[535] > 0 && (P[537] < 19999 || P[538] > 0), zla = P[537] < 19999 ? 1 - Math.exp(-TAU * P[537] / sr) : 1, zha = P[538] > 0 ? 1 - Math.exp(-TAU * P[538] / sr) : 0;
@@ -1509,8 +1509,9 @@ function VSEngineFactory() {
         viz[12 * VB + vi] = sl; viz[13 * VB + vi] = sr2;
         /* Sound (global 539): what you hear: 0 the shapes, 1 the input (microphone or incoming audio), 2 both, the input at
            Input level (584); the scope still shows the shapes */
-        if (mon !== 0) {
-          if (mon === 1) { sl = ia * mlv; sr2 = ib * mlv; } else { sl += ia * mlv; sr2 += ib * mlv; }
+        /* Shape level (585) sets how loud the shapes are without changing their size on the scope */
+        if (mon !== 0 || slv !== 1) {
+          if (mon === 1) { sl = ia * mlv; sr2 = ib * mlv; } else if (mon === 2) { sl = sl * slv + ia * mlv; sr2 = sr2 * slv + ib * mlv; } else { sl *= slv; sr2 *= slv; }
           sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2;
         }
         /* playing along: the track is heard with the layers, but the scope shows the layers */

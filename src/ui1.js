@@ -103,7 +103,8 @@
   P(534, 'out.smooth', 'Smoothing', 0, 1, 0, { pct: 1, short: 'Smoothing' });
   P(535, 'scope.depthShade', 'Far side dim', 0, 1, 0, { pct: 1, short: 'Depth darkness' });
   P(539, 'out.sound', 'Sound', 0, 2, 0, { disc: 1, dec: 0, short: 'Sound' });
-  P(584, 'out.inputLevel', 'Input level', 0.01, 2, 1, { pct: 1, short: 'Input level' });
+  P(584, 'out.inputLevel', 'Input level', 0.01, 4, 1, { pct: 1, short: 'Input level' });
+  P(585, 'out.shapeLevel', 'Shape level', 0.01, 1, 1, { pct: 1, short: 'Shape level' });
   P(536, 'out.oversampling', 'Oversampling', 0, 2, 0, { disc: 1, dec: 0, short: 'Oversampling' });
   P(537, 'scope.dimLowPass', 'Far side dim low-pass', 1, 20000, 20000, { unit: ' Hz', log: 1, dec: 0, short: 'Dim low-pass' });
   P(538, 'scope.dimHighPass', 'Far side dim high-pass', 0, 2000, 0, { unit: ' Hz', dec: 0, short: 'Dim high-pass' });

@@ -47,7 +47,7 @@ function fresh() { e = new Engine(48000); e.post = (m) => { if (m.t === 'script'
 let sig = null, sigN = 0; const IL = new Float32Array(128), IR = new Float32Array(128);
 function setSig(a, f1, f2) { sig = a > 0 ? [a, f1, f2] : null; cmds.push(`sig ${a} ${f1} ${f2}`); }
 function run(label, blocks) { const start = out.length; for (let k = 0; k < blocks; k++) { if (sig) { for (let q = 0; q < 128; q++, sigN++) { IL[q] = Math.fround(sig[0] * Math.sin(6.283185307179586 * sig[1] * sigN / 48000)); IR[q] = Math.fround(sig[0] * Math.sin(6.283185307179586 * sig[2] * sigN / 48000)); } e.process(A, B, 128, IL, IR); } else e.process(A, B, 128); out.push(Float32Array.from(A), Float32Array.from(B)); } cmds.push('run ' + blocks); segs.push({ label, start, n: blocks * 2 }); }
-function base(extra) { const Q = new Float32Array(600); Q[0] = 0.8; Q[1] = 120; Q[517] = 1; Q[521] = 1; Q[523] = 32; Q[525] = 5; Q[526] = 20000; Q[530] = 1; Q[533] = 1; Q[537] = 20000; for (let l = 0; l < 4; l++) { const b = 100 + l * 100; Q[b] = 0.8; Q[b + 1] = [110, 165, 55, 82.5][l]; Q[b + 3] = 512; Q[b + 10] = Q[b + 11] = Q[b + 12] = 1; Q[b + 16] = l ? 1 : 0; Q[b + 18] = 1; Q[b + 19] = 1; Q[b + 77] = 0.005; Q[b + 78] = 0.2; Q[b + 79] = 1; Q[b + 80] = 0.05; Q[b + 97] = 1; for (let i = 0; i < 16; i++) Q[b + 60 + i] = 0.5; for (let s = 0; s < 8; s++) { Q[b + 21 + s * 5] = 1; Q[b + 22 + s * 5] = Q[b + 23 + s * 5] = Q[b + 24 + s * 5] = 0.5; Q[b + 89 + s] = 0.5; } } for (const k in extra || {}) Q[k] = extra[k]; return Q; }
+function base(extra) { const Q = new Float32Array(600); Q[0] = 0.8; Q[1] = 120; Q[517] = 1; Q[521] = 1; Q[523] = 32; Q[525] = 5; Q[526] = 20000; Q[530] = 1; Q[533] = 1; Q[537] = 20000; Q[585] = 1; for (let l = 0; l < 4; l++) { const b = 100 + l * 100; Q[b] = 0.8; Q[b + 1] = [110, 165, 55, 82.5][l]; Q[b + 3] = 512; Q[b + 10] = Q[b + 11] = Q[b + 12] = 1; Q[b + 16] = l ? 1 : 0; Q[b + 18] = 1; Q[b + 19] = 1; Q[b + 77] = 0.005; Q[b + 78] = 0.2; Q[b + 79] = 1; Q[b + 80] = 0.05; Q[b + 97] = 1; for (let i = 0; i < 16; i++) Q[b + 60 + i] = 0.5; for (let s = 0; s < 8; s++) { Q[b + 21 + s * 5] = 1; Q[b + 22 + s * 5] = Q[b + 23 + s * 5] = Q[b + 24 + s * 5] = 0.5; Q[b + 89 + s] = 0.5; } } for (const k in extra || {}) Q[k] = extra[k]; return Q; }
 const table = (name, n) => Shapes.toTable(Shapes.lib[name].polys, n);
 
 // 1. every library script, on a text-like object and as a generator
@@ -182,8 +182,8 @@ send({ t: 'note', on: 1, n: 62 }); run('arp latch: new chord replaces', 200); se
 fresh(); send({ t: 'all', buf: base({ 75: 5, 76: 1, 77: 3, 78: 0.8, 79: 6, 80: 1, 81: 4, 82: 0.5, 500: 0.7, 28: -0.4 }) }); send({ t: 'tab', l: 0, buf: table('Cube', 512), n: 512 });
 run('mod wheel and pitch bend routes, audio react off', 200);
 // Sound: shapes, input, or both
-for (const [mon, lvl] of [[1, 1], [2, 0.6], [2, 1.8]]) {
-  fresh(); send({ t: 'all', buf: base({ 539: mon, 584: lvl, 21: 0, 572: 2, 573: 0.5, 67: 1, 68: 0.15, 99: 0.15, 69: 200, 70: 2500 }) }); send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 });
+for (const [mon, lvl, slv] of [[1, 1, 1], [2, 0.6, 1], [2, 3.5, 0.25], [0, 1, 0.4]]) {
+  fresh(); send({ t: 'all', buf: base({ 539: mon, 584: lvl, 585: slv, 21: 0, 572: 2, 573: 0.5, 67: 1, 68: 0.15, 99: 0.15, 69: 200, 70: 2500 }) }); send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 });
   setSig(0.5, 220, 330); run('sound ' + mon + ' input level ' + lvl, 200); setSig(0, 0, 0); run('sound ' + mon + ' silence', 60);
 }
 // React on each layer (Audio react itself off), with Input in Auto: the sound must move the shapes and not replace layer 1
