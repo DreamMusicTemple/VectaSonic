@@ -379,6 +379,17 @@ body:has(#bot.full.see) #tiles { visibility: hidden; }
 .key.dot { pointer-events: none; }
 .rubber { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 22px; border: 2px solid var(--ink); background: rgba(255, 255, 255, .12); pointer-events: none; }
 .lane .tr.t-erase { cursor: cell; }
+
+/* the bar numbers row stays at the top; its left corner holds zoom, scroll and Bars */
+.tl-rrow { display: flex; position: sticky; top: 0; z-index: 4; background: var(--bg); }
+.tl-rrow .tl-ruler { margin-left: 0; flex: 1; min-width: 0; height: 34px; }
+.tl-rrow .tl-ruler span { padding-top: 9px; }
+.tl-gut { position: sticky; left: 0; z-index: 5; flex: none; width: var(--lw); box-sizing: border-box; display: flex; align-items: center; gap: 3px; padding: 0 4px; background: var(--bg); border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); }
+.tl-gut button { min-width: 0; min-height: 28px; padding: 0 5px; font-size: 13px; }
+.tl-gut { gap: 2px; }
+.tl-gut button:last-child { flex: 1; }
+.barsgo { position: fixed; z-index: 30; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; background: var(--panel, #0E1712); border: 1px solid var(--acc); border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, .5); }
+.barsgo input { width: 64px; min-height: 34px; }
 </style>
 </head>
 <body>
@@ -9453,6 +9464,51 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     }
     return h('div', { class: 'tl-tools' }, out);
   }
+  /* ---------- zooming and scrolling the bars ----------
+     The corner left of the bar numbers: zoom out and in, scroll back and on, and Bars to show a chosen stretch (for
+     example bars 87 to 89) filling the view. Zooming in stops at two bars. */
+  function tlGeom() {
+    var bd = document.querySelector('#timeline .tl-body'), inn = $('#tlbody'); if (!bd || !inn) return null;
+    var lw = parseFloat(getComputedStyle(inn).getPropertyValue('--lw')) || 170;
+    return { bd: bd, lw: lw, bw: bd.clientWidth, laneW: Math.max(1, inn.clientWidth - lw) };
+  }
+  function tlMaxZoom() { var g = tlGeom(), bw = g ? g.bw : 1000, lw = g ? g.lw : 170; return Math.max(1, ((bw - lw) * BARS / 2 + lw) / Math.max(1, bw)); }
+  function tlVisible() { var g = tlGeom(); if (!g) return [1, BARS]; var a = g.bd.scrollLeft / g.laneW * BARS, n = (g.bw - g.lw) / g.laneW * BARS; return [Math.floor(a + 0.01) + 1, Math.max(1, Math.min(BARS, Math.ceil(a + n - 0.01)))]; }
+  function tlZoomTo(z) {
+    var g = tlGeom(), mid = g ? (g.bd.scrollLeft + (g.bw - g.lw) / 2) / g.laneW : 0;
+    S.ui.tlZoom = clamp(z, 1, tlMaxZoom()); save(); buildTimeline();
+    g = tlGeom(); if (g) g.bd.scrollLeft = Math.max(0, mid * g.laneW - (g.bw - g.lw) / 2);
+  }
+  function tlShowBars(a, b) {
+    a = clamp(Math.round(a) || 1, 1, BARS); b = clamp(Math.round(b) || a, 1, BARS); if (b < a) { var x = a; a = b; b = x; }
+    var n = Math.max(2, b - a + 1); if (a + n - 1 > BARS) a = Math.max(1, BARS - n + 1);
+    var g = tlGeom(); if (!g) return;
+    S.ui.tlZoom = clamp(((g.bw - g.lw) * BARS / n + g.lw) / g.bw, 1, tlMaxZoom()); save(); buildTimeline();
+    g = tlGeom(); if (g) g.bd.scrollLeft = (a - 1) / BARS * g.laneW;
+  }
+  function tlGutter() {
+    var scroll = function (d) { return function () { var g = tlGeom(); if (g) g.bd.scrollBy({ left: d * (g.bw - g.lw) * 0.75, behavior: 'smooth' }); }; };
+    var mk = function (t, fn, lab) { var b = btn(t, fn, 'mini'); b.setAttribute('aria-label', lab); return b; };
+    return h('div', { class: 'tl-gut' },
+      mk('−', function () { tlZoomTo((S.ui.tlZoom || 1) / 1.5); }, 'Zoom out: more bars'), mk('+', function () { tlZoomTo((S.ui.tlZoom || 1) * 1.5); }, 'Zoom in: fewer bars'),
+      mk('◀', scroll(-1), 'Scroll back'), mk('▶', scroll(1), 'Scroll on'),
+      mk('Bars', barsBox, 'Show chosen bars'));
+  }
+  /* Show bars: type the first and last bar; they fill the view (two bars at the least) */
+  function barsBox() {
+    var old = document.querySelector('.barsgo'); if (old) { old.remove(); return; }
+    var v = tlVisible(), num = function (id, val, lab) { return h('input', { type: 'number', id: id, min: 1, max: BARS, step: 1, inputmode: 'numeric', value: val, 'aria-label': lab, class: 'small' }); };
+    var fa = num('barsFrom', v[0], 'First bar'), fb = num('barsTo', v[1], 'Last bar');
+    var box, close = function () { if (box) box.remove(); };
+    var go = function () { tlShowBars(+fa.value, +fb.value); close(); };
+    box = h('div', { class: 'barsgo', role: 'dialog', 'aria-label': 'Show bars' },
+      h('span', { text: 'Show bars' }), fa, h('span', { text: 'to' }), fb,
+      btn('Show', go, 'mini on'), btn('All bars', function () { tlZoomTo(1); close(); }, 'mini'), btn('×', close, 'mini x'));
+    [fa, fb].forEach(function (i) { i.addEventListener('keydown', function (e) { if (e.key === 'Enter') go(); if (e.key === 'Escape') close(); }); });
+    var gut = document.querySelector('#timeline .tl-gut'), r = gut ? gut.getBoundingClientRect() : { left: 8, bottom: 80 };
+    box.style.left = Math.max(6, r.left) + 'px'; box.style.top = (r.bottom + 4) + 'px';
+    document.body.append(box); fa.focus(); fa.select();
+  }
   function setBars(n) {
     S.bars = n; syncBars();
     if (S.loop.b > n) { S.loop.b = n; S.loop.a = Math.min(S.loop.a, n - 1); }
@@ -9493,10 +9549,10 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
   function buildTimeline() {
     syncBars();
     var oldBody = document.querySelector('#timeline .tl-body'), keepX = oldBody ? oldBody.scrollLeft : 0, keepY = oldBody ? oldBody.scrollTop : 0;
-    var zoom = clamp(S.ui.tlZoom || 1, 1, 32);
+    var zoom = clamp(S.ui.tlZoom || 1, 1, tlMaxZoom());
     var len = h('select', { id: 'tlLen', 'aria-label': 'Timeline length' }, [16, 32, 64, 96, 128].map(function (n) { return h('option', { value: n, selected: BARS === n, text: n + ' bars' }); }));
     len.addEventListener('change', function () { setBars(+len.value); });
-    var zoomTo = function (z) { var bd = document.querySelector('#timeline .tl-body'), mid = bd ? (bd.scrollLeft + bd.clientWidth / 2) / (bd.scrollWidth || 1) : 0; S.ui.tlZoom = clamp(z, 1, 32); save(); buildTimeline(); bd = document.querySelector('#timeline .tl-body'); if (bd) bd.scrollLeft = mid * bd.scrollWidth - bd.clientWidth / 2; };
+    var zoomTo = tlZoomTo;
     var full = S.ui.tlFull, tool = S.ui.tlTool, draw = tool === 'pen', ln = S.lanes[TL.lane], key = (tool === 'point' || tool === 'curve') && ln && ln.keys[TL.key], ed;
     if (key) {
       var p = PARAMS[ln.a], r = h('input', { type: 'range', min: 0, max: 1000, id: 'kfv', value: Math.round(toNorm(p, key.v) * 1000), 'aria-label': 'Keyframe value' }), vv = h('span', { class: 'val', text: fmt(p, key.v) });
@@ -9508,7 +9564,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
         btn('Delete', function () { ln.keys.splice(TL.key, 1); TL.key = -1; save(); buildTimeline(); }, 'mini'));
     } else ed = h('span', { class: 'dim hint', text: TL_HINT[tool] });
     var ruler = loopRuler(buildTimeline);
-    var inner = h('div', { class: 'tl-in', id: 'tlbody' }, ruler);
+    var inner = h('div', { class: 'tl-in', id: 'tlbody' }, h('div', { class: 'tl-rrow' }, tlGutter(), ruler));
     inner.style.width = (zoom * 100) + '%';
     trackSection(inner);
     [undefined, 0, 1, 2, 3].forEach(function (l) {
@@ -10090,7 +10146,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     ['Effects', ['Each layer has eight slots. Choose an effect per slot and switch it on or off. Loading the same effect twice uses the later slot, except Spin, which adds up.', 'Auto speed: every effect has an Auto speed slider, which starts at Off. Turn it up and the effect moves by itself: its main settings travel smoothly from zero to the values you set and back again, faster as Auto speed rises. The values you set are the furthest the effect goes.', 'Stretch pulls the object apart along X, Y or Z. The middle gives way first and the ends follow, so a spiral ball opens at its waist before its poles move. Amount is how far the pull has gone, Elasticity is how much the middle leads the ends (0% stretches evenly), and Length is how long the object gets when fully stretched. Turn up Auto speed to make it pull apart and spring back by itself.', 'Four more effects: Ball wraps the flat picture over a dome, like a fisheye lens with a set radius. Grid draws the picture in every cell of a grid, from 2 x 2 to 5 x 5. Flower swells and pinches the outline in petals round the centre, and can turn. Shear leans the picture sideways or upward.', 'Jump makes the object leap between two places. It shows at its own position, vanishes, shows at the second position, vanishes, and repeats. Distance sets how far the second place is, and Axis chooses X, Y or Z. Visible for and Hidden for are locked to the tempo: 1/32, 1/16, 1/8, 1/4 or 1/2 of a bar, 1 bar, or 2, 4, 8, 16 or 32 bars. Set Hidden for to No gap to jump without disappearing.']],
     ['Effects pins', ['An effects pin switches a layer to a different set of effects at an exact moment, as a script pin switches its script. Press + Effects pin on a layer in the timeline (or tap its Effects row). The Effects tab opens with the pin\'s effects: set up all eight slots as you like and press Done. The layer then gets its own effects back, and the pin keeps what you set.', 'While the timeline plays, from each pin onward the layer uses that pin\'s effects; before the first pin it uses its own. Drag a pin to move it, tap it to see what it holds, double-tap it to edit it. Use the layer\'s effects now copies the layer\'s current effects into the pin.', 'An effect setting that also has its own automation lane follows the lane, not the pins.', 'Pin lengths: every script pin and effects pin shows how far it reaches, with a grip at its end. Drag the grip to make the pin shorter: after its end the layer goes back to its own script or effects until the next pin. Drag it all the way to the next pin to make it last until that pin again. Moving a pin keeps its length.']],
     ['Undo and redo', ['Undo and Redo are at the top, left of Code (Cmd+Z and Shift+Cmd+Z on a keyboard). They step back and forward through your changes to the work: layers and shapes, effects, scripts, notes, lanes, pins, modulation and settings. A drag or a run of quick changes counts as one step. Up to 60 steps are kept while the app is open.', 'They leave the view, the open panels, the selected layer and your saved presets as they are. Text you are typing in the code editor has its own undo.']],
-    ['Timeline drawing tools', ['The tools sit on the right, just above the bar numbers. Pen: draw freely; when you let go, it keeps only the points the shape needs (it stays within about 1% of your line) and joins them with smooth curves, so the movement is fluid and the points are few enough to edit. Points: tap a lane to add a point, drag a point to move it, double-tap a point to delete it; the selected point\'s curve to the next one (Ease, Linear, Hold or Curve) is chosen in the bar at the top. Curve: as Points, but each new point is a curve with two handles (shown when the point is selected): drag them to bend the curve exactly. Line: drag from where a straight line starts to where it ends. Square, Ramp and Triangle: drag across bars to draw that pattern, one step per Snap length, between the height where you started and the height where you let go. Rubber: swipe over points to remove just the ones you touch.', 'Snap places everything on 1 bar, 1/2, 1/4, 1/8, 1/16 or 1/32 bar steps (Off still uses 1/64 bar).', 'Loops: drag across the bar numbers. Next to the Loop button, choose Loop in bars, 1/2 bars or 1/4 bars to set the loop in those steps, for loops as short as a quarter of a bar.', 'Full screen (top right of the timeline) adds Track height, to make every lane taller for precise editing, and Shape, which shows the scope through the timeline while you edit; Cover sets how much the timeline covers it.']],
+    ['Timeline drawing tools', ['The tools sit on the right, just above the bar numbers. Pen: draw freely; when you let go, it keeps only the points the shape needs (it stays within about 1% of your line) and joins them with smooth curves, so the movement is fluid and the points are few enough to edit. Points: tap a lane to add a point, drag a point to move it, double-tap a point to delete it; the selected point\'s curve to the next one (Ease, Linear, Hold or Curve) is chosen in the bar at the top. Curve: as Points, but each new point is a curve with two handles (shown when the point is selected): drag them to bend the curve exactly. Line: drag from where a straight line starts to where it ends. Square, Ramp and Triangle: drag across bars to draw that pattern, one step per Snap length, between the height where you started and the height where you let go. Rubber: swipe over points to remove just the ones you touch.', 'Snap places everything on 1 bar, 1/2, 1/4, 1/8, 1/16 or 1/32 bar steps (Off still uses 1/64 bar).', 'Zoom and scroll: the corner left of the bar numbers has − and + (zoom out and in, down to two bars at the closest), ◀ and ▶ (scroll back and on), and Bars: type the first and last bar you want (for example 87 to 89) and press Show, and those bars fill the view. All bars shows the whole timeline again. The bar numbers stay at the top while you scroll down through the lanes.', 'Loops: drag across the bar numbers. Next to the Loop button, choose Loop in bars, 1/2 bars or 1/4 bars to set the loop in those steps, for loops as short as a quarter of a bar.', 'Full screen (top right of the timeline) adds Track height, to make every lane taller for precise editing, and Shape, which shows the scope through the timeline while you edit; Cover sets how much the timeline covers it.']],
     ['Automation', ['Long-press or right-click any control to add a timeline lane, learn a MIDI knob, type a value or reset.', 'Tempo lane: press + Tempo lane in the timeline to draw the tempo over time. Playback, notes, pins, tempo-synced effects and scripts all speed up and slow down with it. This is for use on its own; inside a host such as AUM or GarageBand the host sets the tempo.', 'In the timeline, Draw lets you drag across a lane to draw its curve. Edit lets you tap to add keyframes, drag them, and choose Ease, Linear or Hold.', 'Each layer has its own colour block. Effect lanes take the colour of their effect. Full screen opens the whole timeline; use + Add lane on any layer.']],
     ['Piano roll', ['Every layer has its own piano roll: open it from the layer\'s colour block in the timeline or from the Layer tab. Double-tap a note to delete it. Draw adds notes on the grid and drags them longer. Select moves notes and resizes them from their right edge. Erase removes them. Scroll lets you pan on a touch screen.', 'Notes play when the timeline plays. A layer with notes sounds only during them and follows their pitch (with Keytrack on). Each layer plays one note at a time.']],
     ['Script pins', ["A script pin changes what a layer does at an exact moment. From the pin onward the layer runs the pinned script, until the next pin on that layer. For example: Typewriter at bar 1, Trail blur at bar 5, Disintegrate and reform at bar 9. Each layer has its own row of pins.", "Add a pin: press + Script pin on a layer's colour block in the timeline, or tap an empty spot on the pin strip (the Scripts row in the timeline, or the strip above the notes in the piano roll). Then choose a script from the list. You can also choose to switch the script off from that point.", "Move a pin: drag it along the strip. It snaps to the grid.", "Swap a pin's script: double-tap the pin, or select it and press Change script. Swapping resets that pin's sliders to the new script's starting values.", "Delete a pin: select it and press Delete pin.", "Pin sliders: tap a pin once to select it. A panel opens at the bottom with the sliders that script declares. Every pin keeps its own slider settings, so the same script pinned twice can look different each time. Slider defaults puts them back to the script's starting values. Done closes the panel.", "Preview: while the timeline is stopped, the selected pin runs on its layer so you can tune it by eye. Press Done to return the layer to its own script. While the timeline is playing, slider changes are heard and seen straight away if that pin is the one playing.", "Before the first pin, the layer runs its own script from the code window. The sliders in the code window and Mod tab belong to that script only and do not change pinned scripts.", "Pins follow the section looper, and are saved with the preset together with their slider settings. Clear layer removes a layer's pins.", "Good to know: the switch between pins is instant, with no crossfade. Pin sliders hold one value per pin and cannot be automated with timeline lanes. Pins are placed on the grid, in the same way as notes."]],
