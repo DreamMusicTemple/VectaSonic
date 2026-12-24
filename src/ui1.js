@@ -105,6 +105,12 @@
   P(536, 'out.oversampling', 'Oversampling', 0, 2, 0, { disc: 1, dec: 0, short: 'Oversampling' });
   P(537, 'scope.dimLowPass', 'Far side dim low-pass', 1, 20000, 20000, { unit: ' Hz', log: 1, dec: 0, short: 'Dim low-pass' });
   P(538, 'scope.dimHighPass', 'Far side dim high-pass', 0, 2000, 0, { unit: ' Hz', dec: 0, short: 'Dim high-pass' });
+  /* React on each layer (572 + layer * 3): band, amount, what it does */
+  for (var rl0 = 0; rl0 < 4; rl0++) {
+    P(572 + rl0 * 3, 'layer' + (rl0 + 1) + '.react.band', 'L' + (rl0 + 1) + ' React band', 0, 4, 0, { disc: 1, dec: 0, short: 'React', layer: rl0 });
+    P(573 + rl0 * 3, 'layer' + (rl0 + 1) + '.react.amount', 'L' + (rl0 + 1) + ' React amount', 0, 2, 0.6, { dec: 2, short: 'React amount', layer: rl0 });
+    P(574 + rl0 * 3, 'layer' + (rl0 + 1) + '.react.moves', 'L' + (rl0 + 1) + ' React moves', 0, 4, 0, { disc: 1, dec: 0, short: 'React moves', layer: rl0 });
+  }
   /* script sliders 17 to 24 of each layer live at 540 + layer * 8 (the layer block has room for 16) */
   for (var xl0 = 0; xl0 < 4; xl0++) for (var xs0 = 0; xs0 < 8; xs0++) P(540 + xl0 * 8 + xs0, 'layer' + (xl0 + 1) + '.script' + (17 + xs0), 'L' + (xl0 + 1) + ' Script slider ' + (17 + xs0), 0, 1, 0.5, { short: 'Script slider ' + (17 + xs0), layer: xl0, script: 16 + xs0 });
   for (var rm0 = 0; rm0 < 6; rm0++) {
@@ -302,6 +308,7 @@
     if (p.disc) v = Math.round(v);
     S.params[a] = v;
     send({ t: 'p', a: a, v: v, i: p.disc || p.bool ? 1 : 0 });
+    if (v >= 0.5 && (a === 66 || (a >= 572 && a <= 581 && (a - 572) % 3 === 0))) wantMic();
     if (p.layer !== undefined && a - LB(p.layer) === 3 && S.layers[p.layer].shape !== 'Script' && S.layers[p.layer].shape !== 'Audio input') { clearTimeout(tabT[p.layer]); tabT[p.layer] = setTimeout(function () { sendSource(p.layer); }, 60); }
     var bs = binds[a]; if (bs) for (var i = 0; i < bs.length; i++) bs[i].fn(v);
     if (!quiet) save();
@@ -480,6 +487,10 @@
     }
   }
   function sendSong() { if (!songT) songT = setTimeout(songNow, 60); }
+  /* Audio react and a layer's React listen to the input; in the app that means opening the microphone (it is never
+     opened at launch unless one of them, or an Audio input layer, is in use) */
+  function reactInUse() { return gp(66) >= 0.5 || [572, 575, 578, 581].some(function (a) { return gp(a) >= 0.5; }); }
+  function wantMic() { if (NATIVE) send({ t: 'mic' }); else startInput(); }
   function pushAll() {
     var buf = new Float32Array(NP), a;
     for (a in S.params) buf[a] = S.params[a];
@@ -492,6 +503,7 @@
       sendSource(l); sendStack(l);
     }
     pinSig = ['', '', '', '']; songNow();
+    if (reactInUse()) wantMic();
   }
   function startAudio() {
     if (NATIVE) { started = true; audioMode = 'native'; pushAll(); trackRestore(); return Promise.resolve(); }

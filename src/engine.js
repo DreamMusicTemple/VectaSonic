@@ -1127,8 +1127,9 @@ function VSEngineFactory() {
     react(n, iL, iR) {
       const P = this.P, sr = this.sr, e = this.renv, lv = this.rlev;
       let any = false; for (let s = 0; s < 6; s++) { const r = Math.round(P[75 + s * 4]); if (r === 5 || r === 6) any = true; }
-      const reactOn = P[66] >= 0.5;
-      if (!reactOn) { lv[0] = lv[1] = lv[2] = lv[3] = 0; this.rsm.fill(0); if (!any) return; }
+      const reactOn = P[66] >= 0.5, lr = P[572] >= 0.5 || P[575] >= 0.5 || P[578] >= 0.5 || P[581] >= 0.5;
+      /* the bands are measured when Audio react is on or any layer has its own React band (globals 572 + layer * 3) */
+      if (!reactOn && !lr) { lv[0] = lv[1] = lv[2] = lv[3] = 0; this.rsm.fill(0); if (!any) return; }
       else {
       const cl = 1 - Math.exp(-TAU * P[69] / sr), ch = 1 - Math.exp(-TAU * P[70] / sr), at = 1 - Math.exp(-1 / (sr * 0.01)), rl = 1 - Math.exp(-1 / (sr * Math.max(0.01, P[68])));
       for (let i = 0; i < n; i++) {
@@ -1157,6 +1158,17 @@ function VSEngineFactory() {
         else if (tg <= 6) P[b + 4 + tg - 4] += v;
         else if (tg === 7) { P[b] += v; clampP(b, 0, 1); }
         else if (tg <= 39) { const fs = (tg - 8) >> 2, pi = (tg - 8) & 3, a = pi < 3 ? b + 20 + fs * 5 + 2 + pi : b + 89 + fs; P[a] += v; clampP(a, 0, 1); }
+      }
+      /* React on the layer itself (Layer tab, under the shape): band, amount, and what the sound does to the shape:
+         0 grow, 1 spin, 2 bounce, 3 shake, 4 brighter (level) */
+      if (lr) for (let l = 0; l < NL; l++) {
+        const q = 572 + l * 3, band = Math.round(P[q]); if (band < 1 || band > 4) continue;
+        const v = P[q + 1] * lv[band - 1], mv = Math.round(P[q + 2]), b = 100 + l * 100;
+        if (mv === 0) { for (let a = 0; a < 3; a++) { P[b + 10 + a] *= 1 + v; clampP(b + 10 + a, 0, 6); } }
+        else if (mv === 1) P[b + 9] += v * 180;
+        else if (mv === 2) P[b + 5] += v * 0.5;
+        else if (mv === 3) P[b + 4] += v * 0.5 * Math.sin(TAU * 7 * this.time);
+        else { P[b] += v * 0.5; clampP(b, 0, 1); }
       }
     }
     /* One modulation source per block. LFO: shape, rate (free in Hz or in beats), Fine (semitones), Keytrack, start
@@ -1371,6 +1383,8 @@ function VSEngineFactory() {
       const trMix = trOn && trMode !== 1, trDraw = trOn && trMode >= 1, trStep = this.trSr / sr;
       if (trOn) { const rp0 = (this.tbeat - P[26]) * 60 / P[1] * this.trSr; if (Math.abs(rp0 - this.trExp) > 64) this.trFade = 0; this.trRp = rp0; }
       /* Global > Input: 0 off, 1 auto (the chosen layer draws the input while a signal arrives), 2 always */
+      /* in Auto, while the sound is moving the shapes (Audio react, or a layer's React), it does not also replace a layer */
+      const rIn = P[66] >= 0.5 || P[572] >= 0.5 || P[575] >= 0.5 || P[578] >= 0.5 || P[581] >= 0.5;
       const xm = Math.round(P[21]), xl = Math.min(3, Math.max(0, Math.round(P[22]) - 1)), hold = sr * 0.6;
       /* a mono input (left = right) would only draw a diagonal line; Y becomes the same sound a quarter cycle of the
          drawing layer's frequency later, so a sine draws a circle and real sounds draw loops */
@@ -1396,7 +1410,7 @@ function VSEngineFactory() {
           if (this.mono > 0.001) eb += (mb[(this.mbw - 1 - mD) & 4095] - eb) * this.mono;
         }
         if ((ea > 0.008 || ea < -0.008 || eb > 0.008 || eb < -0.008) && xm > 0) this.extHold = hold; else if (this.extHold > 0) this.extHold--;
-        const xon = xm >= 2 || (xm === 1 && this.extHold > 0);
+        const xon = xm >= 2 || (xm === 1 && this.extHold > 0 && !rIn);
         this.extOn = xon;
         let ta = 0, tb = 0;
         if (trOn) {

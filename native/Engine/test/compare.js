@@ -181,6 +181,13 @@ send({ t: 'note', on: 1, n: 48 }); send({ t: 'note', on: 1, n: 55 }); send({ t: 
 send({ t: 'note', on: 1, n: 62 }); run('arp latch: new chord replaces', 200); send({ t: 'allNotesOff' });
 fresh(); send({ t: 'all', buf: base({ 75: 5, 76: 1, 77: 3, 78: 0.8, 79: 6, 80: 1, 81: 4, 82: 0.5, 500: 0.7, 28: -0.4 }) }); send({ t: 'tab', l: 0, buf: table('Cube', 512), n: 512 });
 run('mod wheel and pitch bend routes, audio react off', 200);
+// React on each layer (Audio react itself off), with Input in Auto: the sound must move the shapes and not replace layer 1
+{
+  fresh(); send({ t: 'all', buf: base({ 21: 1, 22: 1, 67: 1.5, 68: 0.12, 99: 0.15, 69: 200, 70: 2500, 197: 1, 297: 1, 397: 1, 572: 1, 573: 0.8, 574: 0, 575: 2, 576: 1.2, 577: 1, 578: 3, 579: 0.7, 580: 2, 581: 4, 582: 1.5, 583: 3 }) });
+  for (let l = 0; l < 4; l++) send({ t: 'tab', l, buf: table(['Cube', 'Star', 'Heart', 'Circle'][l], 256), n: 256 });
+  setSig(0.6, 80, 80); run('layer React: low tone, mono input in Auto', 300); setSig(0.5, 3000, 3100); run('layer React: high tone', 200);
+  send({ t: 'p', a: 574, v: 4, i: 1 }); setSig(0.5, 600, 600); run('layer React: brightens', 200); setSig(0, 0, 0); run('layer React: silence', 150);
+}
 // audio react: band envelopes pulse layer 1 and drive rotation, position, level and effect settings; XY shape input with depth
 {
   const R = { 66: 1, 67: 1.5, 68: 0.12, 99: 0.15, 69: 200, 70: 2500, 71: 1, 72: 1, 73: 0.8,

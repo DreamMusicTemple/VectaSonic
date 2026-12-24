@@ -555,6 +555,10 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
             // the standalone app opens the microphone only now, when a layer first asks for audio input
             void (^want)(void) = self.inputRequested;
             if (want) dispatch_async(dispatch_get_main_queue(), want);
+        } else if ([t isEqualToString:@"mic"]) {
+            // Audio react or a layer's React needs the input: the standalone app opens the microphone (no layer changes)
+            void (^want)(void) = self.inputRequested;
+            if (want) dispatch_async(dispatch_get_main_queue(), want);
         } else if ([t isEqualToString:@"noscript"] && layerOK) {
             e->noScript(l);
             if (remember) [self remember:m key:[NSString stringWithFormat:@"scr%d", l]];

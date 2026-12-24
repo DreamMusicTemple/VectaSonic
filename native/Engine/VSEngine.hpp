@@ -306,8 +306,8 @@ public:
     void react(int n, const float* iL, const float* iR) {
         double* e = renv; double* lv = rlev;
         bool any = false; for (int s = 0; s < 6; s++) { const int r = (int)jsRound(P[75 + s * 4]); if (r == 5 || r == 6) any = true; }
-        const bool reactOn = P[66] >= 0.5;
-        if (!reactOn) { lv[0] = lv[1] = lv[2] = lv[3] = 0; rsm[0] = rsm[1] = rsm[2] = rsm[3] = 0; if (!any) return; }
+        const bool reactOn = P[66] >= 0.5, lr = P[572] >= 0.5 || P[575] >= 0.5 || P[578] >= 0.5 || P[581] >= 0.5;
+        if (!reactOn && !lr) { lv[0] = lv[1] = lv[2] = lv[3] = 0; rsm[0] = rsm[1] = rsm[2] = rsm[3] = 0; if (!any) return; }
         else {
         const double cl = 1 - std::exp(-TAU * P[69] / sr), ch = 1 - std::exp(-TAU * P[70] / sr), at = 1 - std::exp(-1 / (sr * 0.01)), rl = 1 - std::exp(-1 / (sr * std::max(0.01, (double)P[68])));
         for (int i = 0; i < n; i++) {
@@ -334,6 +334,16 @@ public:
             else if (tg <= 6) P[b + 4 + tg - 4] = (float)(P[b + 4 + tg - 4] + v);
             else if (tg == 7) { P[b] = (float)(P[b] + v); clampP(b, 0, 1); }
             else if (tg <= 39) { const int fs = (tg - 8) >> 2, pi = (tg - 8) & 3, a = pi < 3 ? b + 20 + fs * 5 + 2 + pi : b + 89 + fs; P[a] = (float)(P[a] + v); clampP(a, 0, 1); }
+        }
+        // React on the layer itself: 0 grow, 1 spin, 2 bounce, 3 shake, 4 brighter (level)
+        if (lr) for (int l = 0; l < NL; l++) {
+            const int q = 572 + l * 3, band = (int)jsRound(P[q]); if (band < 1 || band > 4) continue;
+            const double v = P[q + 1] * lv[band - 1]; const int mv = (int)jsRound(P[q + 2]), b = 100 + l * 100;
+            if (mv == 0) { for (int a = 0; a < 3; a++) { P[b + 10 + a] = (float)(P[b + 10 + a] * (1 + v)); clampP(b + 10 + a, 0, 6); } }
+            else if (mv == 1) P[b + 9] = (float)(P[b + 9] + v * 180);
+            else if (mv == 2) P[b + 5] = (float)(P[b + 5] + v * 0.5);
+            else if (mv == 3) P[b + 4] = (float)(P[b + 4] + v * 0.5 * std::sin(TAU * 7 * time));
+            else { P[b] = (float)(P[b] + v * 0.5); clampP(b, 0, 1); }
         }
     }
     // with the arpeggiator running, a block is worked in 32-sample pieces so its steps land within 0.7 ms
@@ -402,6 +412,8 @@ public:
         const bool trOn = trN > 1 && playing && P[27] >= 0.5; const int trMode = (int)jsRound(P[24]), trLay = std::min(3, std::max(0, (int)jsRound(P[25]) - 1)); const double trVol = P[23];
         const bool trMix = trOn && trMode != 1, trDraw = trOn && trMode >= 1; const double trStep = trSr / sr;
         if (trOn) { const double rp0 = (tbeat - P[26]) * 60 / P[1] * trSr; if (std::fabs(rp0 - trExp) > 64) trFade = 0; trRp = rp0; }
+        // in Auto, while the sound is moving the shapes (Audio react, or a layer's React), it does not also replace a layer
+        const bool rIn = P[66] >= 0.5 || P[572] >= 0.5 || P[575] >= 0.5 || P[578] >= 0.5 || P[581] >= 0.5;
         const int xm = (int)jsRound(P[21]), xl = std::min(3, std::max(0, (int)jsRound(P[22]) - 1)); const double hold = sr * 0.6;
         // mono input (left = right): Y becomes the same sound a quarter cycle of the drawing layer's frequency later
         const double mf = P[100 + xl * 100 + 1]; const int mD = std::max(4, std::min(2000, (int)jsRound(sr / (4 * (mf > 1 ? mf : 1)))));
@@ -423,7 +435,7 @@ public:
                 if (mono > 0.001) eb += (mbuf[(mbw - 1 - mD) & 4095] - eb) * mono;
             }
             if ((ea > 0.008 || ea < -0.008 || eb > 0.008 || eb < -0.008) && xm > 0) extHold = hold; else if (extHold > 0) extHold--;
-            const bool xon = xm >= 2 || (xm == 1 && extHold > 0);
+            const bool xon = xm >= 2 || (xm == 1 && extHold > 0 && !rIn);
             extOn = xon;
             double ta = 0, tb = 0;
             if (trOn) {
