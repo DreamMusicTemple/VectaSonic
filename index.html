@@ -360,6 +360,9 @@ body:has(#bot.full.see) #tiles { visibility: hidden; }
 /* the loop drawn exactly on the bar numbers, also for half and quarter bars */
 .tl-ruler { position: relative; }
 .loopband { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--acc) 28%, transparent); border-left: 2px solid var(--acc); border-right: 2px solid var(--acc); box-sizing: border-box; pointer-events: none; }
+
+/* undo and redo in the top bar */
+#top .undo button:disabled { opacity: .35; }
 </style>
 </head>
 <body>
@@ -7442,6 +7445,44 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     return d;
   }
   try { var saved = localStorage.getItem(KEY); if (saved) S = applyState(JSON.parse(saved)); } catch (e) { /* storage unavailable: run with defaults */ }
+  /* ---------- undo and redo ----------
+     Every change is saved; a moment after changes stop (so one drag is one step), the work is recorded in the history.
+     Undo and Redo bring back the work (layers, effects, scripts, notes, lanes, pins, modulation, settings) but leave the
+     view, the open panels, the selected layer and tab and the saved user presets as they are. Up to 60 steps. */
+  var HIST = { past: [], future: [], cur: null, t: 0, busy: false }, HIST_SKIP = { ui: 1, sel: 1, tab: 1, view: 1, user: 1, rate: 1 };
+  function histSnap() { var o = {}, k; for (k in S) if (!HIST_SKIP[k]) o[k] = S[k]; return JSON.stringify(o); }
+  function histCommit() {
+    clearTimeout(HIST.t); HIST.t = 0;
+    var j = histSnap(); if (j === HIST.cur) return;
+    if (HIST.cur !== null) { HIST.past.push(HIST.cur); if (HIST.past.length > 60) HIST.past.shift(); }
+    HIST.cur = j; HIST.future = []; if (hooks.hist) hooks.hist();
+  }
+  function histMark() { if (HIST.busy) return; clearTimeout(HIST.t); HIST.t = setTimeout(histCommit, 600); if (hooks && hooks.hist) hooks.hist(); }
+  /* a whole new state from the host (a project opening) starts a fresh history */
+  function histClear() { clearTimeout(HIST.t); HIST.t = 0; HIST.past = []; HIST.future = []; HIST.cur = histSnap(); if (hooks && hooks.hist) hooks.hist(); }
+  function histRestore(j) {
+    HIST.busy = true; clearTimeout(HIST.t); HIST.t = 0;
+    var keep = { ui: S.ui, sel: S.sel, tab: S.tab, view: S.view, user: S.user, rate: S.rate };
+    var o = JSON.parse(j); for (var k in keep) o[k] = keep[k];
+    S = applyState(o); for (k in keep) if (keep[k] !== undefined) S[k] = keep[k];
+    if (hooks.histReset) hooks.histReset();
+    if (started) pushAll();
+    if (hooks.reload) hooks.reload();
+    save(); clearTimeout(HIST.t); HIST.t = 0;
+    HIST.cur = histSnap(); HIST.busy = false;
+    if (hooks.hist) hooks.hist();
+  }
+  function histUndo() { if (HIST.t) histCommit(); if (!HIST.past.length) return; HIST.future.push(HIST.cur); histRestore(HIST.past.pop()); }
+  function histRedo() { if (HIST.t) histCommit(); if (!HIST.future.length) return; HIST.past.push(HIST.cur); histRestore(HIST.future.pop()); }
+  function canUndo() { return HIST.past.length > 0 || !!HIST.t; }
+  function canRedo() { return HIST.future.length > 0 && !HIST.t; }
+  HIST.cur = histSnap();
+  /* Cmd+Z and Shift+Cmd+Z on a keyboard, except while typing (text fields and the code editor keep their own undo) */
+  document.addEventListener('keydown', function (e) {
+    if (!(e.metaKey || e.ctrlKey) || (e.key !== 'z' && e.key !== 'Z')) return;
+    var t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    e.preventDefault(); if (e.shiftKey) histRedo(); else histUndo();
+  });
   var saveT = 0;
   /* colour schemes for the panels; the scope keeps each layer's own colour */
   var THEMES = [['phosphor', 'Phosphor', '#5CFF8F'], ['amber', 'Amber', '#FFB238'], ['ice', 'Ice', '#4FD8FF'], ['synthwave', 'Synthwave', '#FF5CD6']];
@@ -7449,7 +7490,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
   /* Global > Power. Battery saver draws the scope at 30 frames a second at screen resolution 1x (the sound is untouched);
      Keep screen awake is honoured by the standalone app only, and only while it is in front. */
   function sendPower() { if (hostBridge) try { hostBridge.postMessage({ t: 'power', saver: !!S.ui.saver, awake: !!S.ui.awake }); } catch (e) { /* host not listening */ } }
-  function save() { sendSong(); clearTimeout(saveT); saveT = setTimeout(function () { var j = JSON.stringify(S); try { localStorage.setItem(KEY, j); } catch (e) { /* ignore */ } if (hostBridge) try { hostBridge.postMessage({ t: 'state', json: j }); hostBridge.postMessage({ t: 'shared', json: JSON.stringify({ user: S.user, midi: S.midi }) }); } catch (e) { /* host not listening */ } }, 800); }
+  function save() { histMark(); sendSong(); clearTimeout(saveT); saveT = setTimeout(function () { var j = JSON.stringify(S); try { localStorage.setItem(KEY, j); } catch (e) { /* ignore */ } if (hostBridge) try { hostBridge.postMessage({ t: 'state', json: j }); hostBridge.postMessage({ t: 'shared', json: JSON.stringify({ user: S.user, midi: S.midi }) }); } catch (e) { /* host not listening */ } }, 800); }
   function gp(a) { return S.params[a]; }
   function LB(l) { return 100 + (l === undefined ? S.sel : l) * 100; }
   /* address of script slider i (0 to 23) of layer l */
@@ -8377,7 +8418,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       } catch (e) { /* ignore a damaged copy */ }
     },
     getState: function () { return JSON.stringify(S); },
-    setState: function (json) { S = applyState(typeof json === 'string' ? JSON.parse(json) : json); pushAll(); sendPower(); Scope.dirty = true; if (hooks.reload) hooks.reload(); }
+    setState: function (json) { S = applyState(typeof json === 'string' ? JSON.parse(json) : json); pushAll(); sendPower(); Scope.dirty = true; if (hooks.reload) hooks.reload(); histClear(); }
   };
   /* host-facing API (used by a native AUv3 wrapper's web view, or for scripting) */
   window.VectaSonic = {
@@ -8385,7 +8426,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     setParameter: function (address, value) { setParam(address, value); },
     getParameter: function (address) { return gp(address); },
     getState: function () { return JSON.stringify(S); },
-    setState: function (json) { S = applyState(typeof json === 'string' ? JSON.parse(json) : json); if (started) pushAll(); hooks.reload && hooks.reload(); },
+    setState: function (json) { S = applyState(typeof json === 'string' ? JSON.parse(json) : json); if (started) pushAll(); hooks.reload && hooks.reload(); histClear(); },
     noteOn: noteOn, noteOff: noteOff, bank: BANK, init: function () { return initAll().then(function () { hooks.reload && hooks.reload(); }); }, loadPreset: function (d) { loadPreset(d); hooks.reload && hooks.reload(); }, snapshot: snapshot
   };
 
@@ -8579,6 +8620,10 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
 
   /* ---------- top bar ---------- */
   function uiToggle(label, key) { return btn(label, function () { S.ui[key] = !S.ui[key]; save(); refreshAll(); }, '', S.ui[key]); }
+  /* Undo and Redo, left of Code; greyed out when there is nothing to undo or redo */
+  function histBtn(label, fn, can) { var b = btn(label === 'Undo' ? '↶ Undo' : 'Redo ↷', fn, 'hist'); b.setAttribute('aria-label', label); b.disabled = !can(); b.dataset.hist = label; return b; }
+  hooks.hist = function () { [].forEach.call(document.querySelectorAll('#top [data-hist]'), function (b) { b.disabled = !(b.dataset.hist === 'Undo' ? canUndo() : canRedo()); }); };
+  hooks.histReset = function () { FXP.edit = null; FXP.pin = null; TL.lane = -1; TL.key = -1; PIN.l = -1; PIN.i = -1; };
   function buildTop() {
     var views = [['quad', 'Quad'], ['stack', 'Stack'], ['solo', 'Solo'], ['master', 'Master']];
     var op = null;
@@ -8593,6 +8638,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       h('div', { class: 'seg', role: 'group', 'aria-label': 'Layer to edit' }, [0, 1, 2, 3].map(function (l) { return btn('L' + (l + 1), function () { selectLayer(l); }, '', S.sel === l); })),
       btn(S.preset ? 'Presets · ' + S.preset : 'Presets', openPresets, 'prs'),
       h('span', { class: 'grow' }),
+      h('div', { class: 'seg undo', role: 'group', 'aria-label': 'Undo and redo' }, histBtn('Undo', histUndo, canUndo), histBtn('Redo', histRedo, canRedo)),
       uiToggle('Code', 'code'), uiToggle('Controls', 'controls'), uiToggle('Timeline', 'timeline'), uiToggle('Keys', 'keys'),
       op,
       btn(S.ui.fs ? 'Exit full' : 'Full screen', toggleFs, 'fsb', S.ui.fs),
@@ -9962,6 +10008,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     ['Layers on and off', ['Every layer has an On switch beside Mute and Solo, on its scope tile and in the Layer tab. Off stops the layer completely: no sound, no trace and no script work. Any combination of the four layers can be on.', 'Mute is different: a muted layer keeps drawing on its own scope but is left out of the sound. On can be automated in the timeline.', 'The Init preset starts with only layer 1 on.']],
     ['Effects', ['Each layer has eight slots. Choose an effect per slot and switch it on or off. Loading the same effect twice uses the later slot, except Spin, which adds up.', 'Auto speed: every effect has an Auto speed slider, which starts at Off. Turn it up and the effect moves by itself: its main settings travel smoothly from zero to the values you set and back again, faster as Auto speed rises. The values you set are the furthest the effect goes.', 'Stretch pulls the object apart along X, Y or Z. The middle gives way first and the ends follow, so a spiral ball opens at its waist before its poles move. Amount is how far the pull has gone, Elasticity is how much the middle leads the ends (0% stretches evenly), and Length is how long the object gets when fully stretched. Turn up Auto speed to make it pull apart and spring back by itself.', 'Four more effects: Ball wraps the flat picture over a dome, like a fisheye lens with a set radius. Grid draws the picture in every cell of a grid, from 2 x 2 to 5 x 5. Flower swells and pinches the outline in petals round the centre, and can turn. Shear leans the picture sideways or upward.', 'Jump makes the object leap between two places. It shows at its own position, vanishes, shows at the second position, vanishes, and repeats. Distance sets how far the second place is, and Axis chooses X, Y or Z. Visible for and Hidden for are locked to the tempo: 1/32, 1/16, 1/8, 1/4 or 1/2 of a bar, 1 bar, or 2, 4, 8, 16 or 32 bars. Set Hidden for to No gap to jump without disappearing.']],
     ['Effects pins', ['An effects pin switches a layer to a different set of effects at an exact moment, as a script pin switches its script. Press + Effects pin on a layer in the timeline (or tap its Effects row). The Effects tab opens with the pin\'s effects: set up all eight slots as you like and press Done. The layer then gets its own effects back, and the pin keeps what you set.', 'While the timeline plays, from each pin onward the layer uses that pin\'s effects; before the first pin it uses its own. Drag a pin to move it, tap it to see what it holds, double-tap it to edit it. Use the layer\'s effects now copies the layer\'s current effects into the pin.', 'An effect setting that also has its own automation lane follows the lane, not the pins.', 'Pin lengths: every script pin and effects pin shows how far it reaches, with a grip at its end. Drag the grip to make the pin shorter: after its end the layer goes back to its own script or effects until the next pin. Drag it all the way to the next pin to make it last until that pin again. Moving a pin keeps its length.']],
+    ['Undo and redo', ['Undo and Redo are at the top, left of Code (Cmd+Z and Shift+Cmd+Z on a keyboard). They step back and forward through your changes to the work: layers and shapes, effects, scripts, notes, lanes, pins, modulation and settings. A drag or a run of quick changes counts as one step. Up to 60 steps are kept while the app is open.', 'They leave the view, the open panels, the selected layer and your saved presets as they are. Text you are typing in the code editor has its own undo.']],
     ['Timeline drawing tools', ['The tools sit on the right, just above the bar numbers. Pen: drag to draw freely. Points: tap a lane to add a point, drag a point to move it, double-tap a point to delete it; the selected point\'s curve to the next one (Ease, Linear, Hold or Curve) is chosen in the bar at the top. Curve: as Points, but each new point is a curve with two handles (shown when the point is selected): drag them to bend the curve exactly. Line: drag from where a straight line starts to where it ends. Square, Ramp and Triangle: drag across bars to draw that pattern, one step per Snap length, between the height where you started and the height where you let go. Erase: drag across points to remove them.', 'Snap places everything on 1 bar, 1/2, 1/4, 1/8, 1/16 or 1/32 bar steps (Off still uses 1/64 bar).', 'Loops: drag across the bar numbers. Next to the Loop button, choose Loop in bars, 1/2 bars or 1/4 bars to set the loop in those steps, for loops as short as a quarter of a bar.', 'Full screen (top right of the timeline) adds Track height, to make every lane taller for precise editing, and Shape, which shows the scope through the timeline while you edit; Cover sets how much the timeline covers it.']],
     ['Automation', ['Long-press or right-click any control to add a timeline lane, learn a MIDI knob, type a value or reset.', 'Tempo lane: press + Tempo lane in the timeline to draw the tempo over time. Playback, notes, pins, tempo-synced effects and scripts all speed up and slow down with it. This is for use on its own; inside a host such as AUM or GarageBand the host sets the tempo.', 'In the timeline, Draw lets you drag across a lane to draw its curve. Edit lets you tap to add keyframes, drag them, and choose Ease, Linear or Hold.', 'Each layer has its own colour block. Effect lanes take the colour of their effect. Full screen opens the whole timeline; use + Add lane on any layer.']],
     ['Piano roll', ['Every layer has its own piano roll: open it from the layer\'s colour block in the timeline or from the Layer tab. Double-tap a note to delete it. Draw adds notes on the grid and drags them longer. Select moves notes and resizes them from their right edge. Erase removes them. Scroll lets you pan on a touch screen.', 'Notes play when the timeline plays. A layer with notes sounds only during them and follows their pitch (with Keytrack on). Each layer plays one note at a time.']],

@@ -295,6 +295,44 @@
     return d;
   }
   try { var saved = localStorage.getItem(KEY); if (saved) S = applyState(JSON.parse(saved)); } catch (e) { /* storage unavailable: run with defaults */ }
+  /* ---------- undo and redo ----------
+     Every change is saved; a moment after changes stop (so one drag is one step), the work is recorded in the history.
+     Undo and Redo bring back the work (layers, effects, scripts, notes, lanes, pins, modulation, settings) but leave the
+     view, the open panels, the selected layer and tab and the saved user presets as they are. Up to 60 steps. */
+  var HIST = { past: [], future: [], cur: null, t: 0, busy: false }, HIST_SKIP = { ui: 1, sel: 1, tab: 1, view: 1, user: 1, rate: 1 };
+  function histSnap() { var o = {}, k; for (k in S) if (!HIST_SKIP[k]) o[k] = S[k]; return JSON.stringify(o); }
+  function histCommit() {
+    clearTimeout(HIST.t); HIST.t = 0;
+    var j = histSnap(); if (j === HIST.cur) return;
+    if (HIST.cur !== null) { HIST.past.push(HIST.cur); if (HIST.past.length > 60) HIST.past.shift(); }
+    HIST.cur = j; HIST.future = []; if (hooks.hist) hooks.hist();
+  }
+  function histMark() { if (HIST.busy) return; clearTimeout(HIST.t); HIST.t = setTimeout(histCommit, 600); if (hooks && hooks.hist) hooks.hist(); }
+  /* a whole new state from the host (a project opening) starts a fresh history */
+  function histClear() { clearTimeout(HIST.t); HIST.t = 0; HIST.past = []; HIST.future = []; HIST.cur = histSnap(); if (hooks && hooks.hist) hooks.hist(); }
+  function histRestore(j) {
+    HIST.busy = true; clearTimeout(HIST.t); HIST.t = 0;
+    var keep = { ui: S.ui, sel: S.sel, tab: S.tab, view: S.view, user: S.user, rate: S.rate };
+    var o = JSON.parse(j); for (var k in keep) o[k] = keep[k];
+    S = applyState(o); for (k in keep) if (keep[k] !== undefined) S[k] = keep[k];
+    if (hooks.histReset) hooks.histReset();
+    if (started) pushAll();
+    if (hooks.reload) hooks.reload();
+    save(); clearTimeout(HIST.t); HIST.t = 0;
+    HIST.cur = histSnap(); HIST.busy = false;
+    if (hooks.hist) hooks.hist();
+  }
+  function histUndo() { if (HIST.t) histCommit(); if (!HIST.past.length) return; HIST.future.push(HIST.cur); histRestore(HIST.past.pop()); }
+  function histRedo() { if (HIST.t) histCommit(); if (!HIST.future.length) return; HIST.past.push(HIST.cur); histRestore(HIST.future.pop()); }
+  function canUndo() { return HIST.past.length > 0 || !!HIST.t; }
+  function canRedo() { return HIST.future.length > 0 && !HIST.t; }
+  HIST.cur = histSnap();
+  /* Cmd+Z and Shift+Cmd+Z on a keyboard, except while typing (text fields and the code editor keep their own undo) */
+  document.addEventListener('keydown', function (e) {
+    if (!(e.metaKey || e.ctrlKey) || (e.key !== 'z' && e.key !== 'Z')) return;
+    var t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    e.preventDefault(); if (e.shiftKey) histRedo(); else histUndo();
+  });
   var saveT = 0;
   /* colour schemes for the panels; the scope keeps each layer's own colour */
   var THEMES = [['phosphor', 'Phosphor', '#5CFF8F'], ['amber', 'Amber', '#FFB238'], ['ice', 'Ice', '#4FD8FF'], ['synthwave', 'Synthwave', '#FF5CD6']];
@@ -302,7 +340,7 @@
   /* Global > Power. Battery saver draws the scope at 30 frames a second at screen resolution 1x (the sound is untouched);
      Keep screen awake is honoured by the standalone app only, and only while it is in front. */
   function sendPower() { if (hostBridge) try { hostBridge.postMessage({ t: 'power', saver: !!S.ui.saver, awake: !!S.ui.awake }); } catch (e) { /* host not listening */ } }
-  function save() { sendSong(); clearTimeout(saveT); saveT = setTimeout(function () { var j = JSON.stringify(S); try { localStorage.setItem(KEY, j); } catch (e) { /* ignore */ } if (hostBridge) try { hostBridge.postMessage({ t: 'state', json: j }); hostBridge.postMessage({ t: 'shared', json: JSON.stringify({ user: S.user, midi: S.midi }) }); } catch (e) { /* host not listening */ } }, 800); }
+  function save() { histMark(); sendSong(); clearTimeout(saveT); saveT = setTimeout(function () { var j = JSON.stringify(S); try { localStorage.setItem(KEY, j); } catch (e) { /* ignore */ } if (hostBridge) try { hostBridge.postMessage({ t: 'state', json: j }); hostBridge.postMessage({ t: 'shared', json: JSON.stringify({ user: S.user, midi: S.midi }) }); } catch (e) { /* host not listening */ } }, 800); }
   function gp(a) { return S.params[a]; }
   function LB(l) { return 100 + (l === undefined ? S.sel : l) * 100; }
   /* address of script slider i (0 to 23) of layer l */
@@ -1230,7 +1268,7 @@
       } catch (e) { /* ignore a damaged copy */ }
     },
     getState: function () { return JSON.stringify(S); },
-    setState: function (json) { S = applyState(typeof json === 'string' ? JSON.parse(json) : json); pushAll(); sendPower(); Scope.dirty = true; if (hooks.reload) hooks.reload(); }
+    setState: function (json) { S = applyState(typeof json === 'string' ? JSON.parse(json) : json); pushAll(); sendPower(); Scope.dirty = true; if (hooks.reload) hooks.reload(); histClear(); }
   };
   /* host-facing API (used by a native AUv3 wrapper's web view, or for scripting) */
   window.VectaSonic = {
@@ -1238,6 +1276,6 @@
     setParameter: function (address, value) { setParam(address, value); },
     getParameter: function (address) { return gp(address); },
     getState: function () { return JSON.stringify(S); },
-    setState: function (json) { S = applyState(typeof json === 'string' ? JSON.parse(json) : json); if (started) pushAll(); hooks.reload && hooks.reload(); },
+    setState: function (json) { S = applyState(typeof json === 'string' ? JSON.parse(json) : json); if (started) pushAll(); hooks.reload && hooks.reload(); histClear(); },
     noteOn: noteOn, noteOff: noteOff, bank: BANK, init: function () { return initAll().then(function () { hooks.reload && hooks.reload(); }); }, loadPreset: function (d) { loadPreset(d); hooks.reload && hooks.reload(); }, snapshot: snapshot
   };

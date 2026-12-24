@@ -350,3 +350,6 @@ body:has(#bot.full.see) #tiles { visibility: hidden; }
 /* the loop drawn exactly on the bar numbers, also for half and quarter bars */
 .tl-ruler { position: relative; }
 .loopband { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--acc) 28%, transparent); border-left: 2px solid var(--acc); border-right: 2px solid var(--acc); box-sizing: border-box; pointer-events: none; }
+
+/* undo and redo in the top bar */
+#top .undo button:disabled { opacity: .35; }
