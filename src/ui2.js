@@ -813,6 +813,40 @@
              drag began and ended
      erase   drag across points to remove them
      All of them land on the Snap grid. */
+  /* Pen helpers. penPoints: the stroke in time order (one point per time, the latest wins). penSimplify: keep only
+     the points needed to stay within tol of the stroke (Ramer-Douglas-Peucker, times in bars so both axes are similar
+     sizes on screen). penSmooth: join them with Curve points whose handles follow the stroke's direction (Catmull-Rom). */
+  function penPoints(raw) {
+    var m = {}; raw.forEach(function (q) { m[q.t] = q.n; });
+    return Object.keys(m).map(Number).sort(function (a, b) { return a - b; }).map(function (t) { return { t: t, n: m[t] }; });
+  }
+  function penSimplify(pts, tol) {
+    if (pts.length < 3) return pts.slice();
+    var keep = new Array(pts.length), X = function (q) { return q.t / 4 / Math.max(1, BARS / 8); };
+    keep[0] = keep[pts.length - 1] = true;
+    (function rdp(a, b) {
+      var ax = X(pts[a]), ay = pts[a].n, bx = X(pts[b]), by = pts[b].n, dx = bx - ax, dy = by - ay, L = Math.sqrt(dx * dx + dy * dy) || 1e-9, far = -1, fd = 0;
+      for (var i = a + 1; i < b; i++) { var d = Math.abs(dy * (X(pts[i]) - ax) - dx * (pts[i].n - ay)) / L; if (d > fd) { fd = d; far = i; } }
+      if (far >= 0 && fd > tol) { keep[far] = true; rdp(a, far); rdp(far, b); }
+    })(0, pts.length - 1);
+    return pts.filter(function (q, i) { return keep[i]; });
+  }
+  function penSmooth(pts, p) {
+    var step = p.bool || p.disc, n = pts.length, d = [], m = [], i;
+    /* one slope per point (monotone cubic, Fritsch-Carlson): flat at peaks and dips, so the curve never overshoots
+       the drawn line; each segment's handles sit a third of the way in, along those slopes */
+    for (i = 0; i < n - 1; i++) d.push((pts[i + 1].n - pts[i].n) / ((pts[i + 1].t - pts[i].t) || 1e-9));
+    for (i = 0; i < n; i++) {
+      if (i === 0) m.push(d[0] || 0); else if (i === n - 1) m.push(d[n - 2] || 0);
+      else if (d[i - 1] * d[i] <= 0) m.push(0);
+      else { var a = d[i - 1], b = d[i], s = (a + b) / 2, lim = 3 * Math.min(Math.abs(a), Math.abs(b)); m.push(Math.max(-lim, Math.min(lim, s))); }
+    }
+    return pts.map(function (q, i) {
+      var k = { t: q.t, v: fromNorm(p, q.n), c: step ? 'hold' : 'curve' }, nx = pts[i + 1];
+      if (!step && nx) { var dt = nx.t - q.t; k.h = [1 / 3, m[i] * dt / 3, 2 / 3, -m[i + 1] * dt / 3]; }
+      return k;
+    });
+  }
   function laneRow(lane, li) {
     var p = PARAMS[lane.a], info = laneInfo(lane.a), tool = S.ui.tlTool, tr = h('div', { class: 'tr t-' + tool + (tool === 'pen' ? ' draw' : '') });
     tr.style.background = info.fill.replace('0.2)', '0.07)');
@@ -827,16 +861,29 @@
     var done = function () { sorted(); save(); buildTimeline(); };
     redraw();
     if (tool === 'pen') {
-      var last = null, down = false;
-      var paint = function (e) {
-        var q = at(e), i;
-        if (last && Math.abs(q.t - last.t) > g) { var n = Math.round(Math.abs(q.t - last.t) / g), dir = q.t > last.t ? g : -g; for (i = 1; i < n; i++) setKey(lane, last.t + dir * i, last.v + (q.v - last.v) * i / n, 'linear'); }
-        setKey(lane, q.t, q.v, 'linear'); last = q; redraw();
-        if (!TL.playing) setParam(lane.a, q.v, true);
+      /* the stroke is followed closely while drawing, then thinned to the few points that carry its shape (within about
+         1% of the lane's height) and joined with smooth curves, so it plays back fluid but stays easy to edit */
+      var raw = null, base0 = null, down = false;
+      var preview = function () {
+        var t0 = raw[0].t, t1 = raw[0].t; raw.forEach(function (q) { t0 = Math.min(t0, q.t); t1 = Math.max(t1, q.t); });
+        var keep = base0.filter(function (k) { return k.t < t0 - 1e-9 || k.t > t1 + 1e-9; }).map(function (k) { return Object.assign({}, k); });
+        var pts = penPoints(raw); pts.forEach(function (q) { keep.push({ t: q.t, v: fromNorm(p, q.n), c: 'linear' }); });
+        lane.keys = keep; sorted(); redraw(); return { keep: keep, t0: t0, t1: t1 };
       };
-      tr.addEventListener('pointerdown', function (e) { down = true; last = null; try { tr.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } paint(e); });
+      var paint = function (e) {
+        var rc = tr.getBoundingClientRect(), b = clamp((e.clientX - rc.left) / rc.width * BEATS, 0, BEATS), n = clamp(1 - (e.clientY - rc.top) / rc.height, 0, 1);
+        var q = { t: Math.round(b * 64) / 64, n: n }, prev = raw[raw.length - 1];
+        if (prev && Math.abs(q.t - prev.t) < 1e-9) prev.n = n; else raw.push(q);
+        preview(); if (!TL.playing) setParam(lane.a, fromNorm(p, n), true);
+      };
+      tr.addEventListener('pointerdown', function (e) { down = true; raw = []; base0 = lane.keys.map(function (k) { return Object.assign({}, k); }); try { tr.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } paint(e); });
       tr.addEventListener('pointermove', function (e) { if (down) paint(e); });
-      ['pointerup', 'pointercancel'].forEach(function (n) { tr.addEventListener(n, function () { if (down) { down = false; save(); } }); });
+      ['pointerup', 'pointercancel'].forEach(function (n) { tr.addEventListener(n, function () {
+        if (!down) return; down = false;
+        var r = preview(), pts = penSmooth(penSimplify(penPoints(raw), 0.012), p);
+        var keep = base0.filter(function (k) { return k.t < r.t0 - 1e-9 || k.t > r.t1 + 1e-9; }).map(function (k) { return Object.assign({}, k); });
+        lane.keys = keep.concat(pts); sorted(); save(); buildTimeline();
+      }); });
     } else if (tool === 'point' || tool === 'curve') {
       lane.keys.forEach(function (k, ki) {
         var kb = h('button', { type: 'button', class: 'key' + (li === TL.lane && ki === TL.key ? ' sel' : '') + (k.c === 'curve' ? ' cv' : ''), 'aria-label': 'Point at bar ' + (Math.floor(k.t / 4) + 1) + '.' + (Math.floor(k.t % 4) + 1) + '. Double-tap to delete.' });
@@ -880,8 +927,26 @@
         if (tool === 'curve' && !k.h) k.h = CURVE0.slice();
         TL.lane = li; TL.key = lane.keys.indexOf(k); TL.tapKey = k; TL.tapAt = Date.now(); save(); buildTimeline();
       });
+    } else if (tool === 'erase') {
+      /* Rubber: every point the finger passes over (within about 22 pixels) is removed */
+      var dots = [], rub = h('div', { class: 'rubber', hidden: true }), rubbing = false, gone = 0;
+      lane.keys.forEach(function (k) { var d = h('div', { class: 'key dot' }); d.style.left = (k.t / BEATS * 100) + '%'; d.style.top = ((1 - clamp(toNorm(p, k.v), 0, 1)) * 100) + '%'; d.style.setProperty('--kc', info.col); dots.push([k, d]); tr.append(d); });
+      tr.append(rub);
+      var wipe = function (e) {
+        var rc = tr.getBoundingClientRect(), x = e.clientX - rc.left, y = e.clientY - rc.top;
+        rub.hidden = false; rub.style.left = x + 'px'; rub.style.top = y + 'px';
+        dots = dots.filter(function (kd) {
+          var k = kd[0], kx = k.t / BEATS * rc.width, ky = (1 - clamp(toNorm(p, k.v), 0, 1)) * rc.height;
+          if ((kx - x) * (kx - x) + (ky - y) * (ky - y) > 22 * 22) return true;
+          var i = lane.keys.indexOf(k); if (i >= 0) lane.keys.splice(i, 1); kd[1].remove(); gone++; return false;
+        });
+        redraw();
+      };
+      tr.addEventListener('pointerdown', function (e) { rubbing = true; gone = 0; try { tr.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } wipe(e); });
+      tr.addEventListener('pointermove', function (e) { if (rubbing) wipe(e); });
+      ['pointerup', 'pointercancel'].forEach(function (n) { tr.addEventListener(n, function () { if (!rubbing) return; rubbing = false; rub.hidden = true; TL.key = -1; if (gone) done(); }); });
     } else {
-      /* line, patterns and erase: drag a range; the lane shows the result while you drag */
+      /* line and patterns: drag a range; the lane shows the result while you drag */
       var snap = null, st = null;
       var apply = function (a, b) {
         var t0 = Math.min(a.t, b.t), t1 = Math.max(a.t, b.t), va = a.t <= b.t ? a.v : b.v, vb = a.t <= b.t ? b.v : a.v, orig = { a: lane.a, keys: snap };
@@ -907,15 +972,15 @@
     return h('div', { class: 'lane' }, h('div', { class: 'll' }, nm, btn('×', function () { S.lanes.splice(li, 1); TL.lane = -1; TL.key = -1; save(); refreshAll(); }, 'mini x')), tr);
   }
   var TL_HINT = {
-    pen: 'Pen: drag across a lane to draw. Drag across the bar numbers to loop.',
+    pen: 'Pen: draw across a lane; when you let go it keeps just the points the shape needs and joins them smoothly.',
     point: 'Points: tap a lane to add a point, drag a point to move it, double-tap a point to delete it.',
     curve: 'Curve: tap to add a curve point. The selected point shows two handles: drag them to bend the curve.',
     line: 'Line: drag from where the line starts to where it ends.',
     square: 'Square: drag across bars. It jumps between the start and end heights every Snap step.',
     ramp: 'Ramp: drag across bars. Each Snap step ramps from the start height to the end height.',
     tri: 'Triangle: drag across bars. It slopes up and down between the two heights every Snap step.',
-    erase: 'Erase: drag across points to remove them.' };
-  var TL_TOOLNAMES = [['pen', 'Pen'], ['point', 'Points'], ['curve', 'Curve'], ['line', 'Line'], ['square', 'Square'], ['ramp', 'Ramp'], ['tri', 'Triangle'], ['erase', 'Erase']];
+    erase: 'Rubber: swipe over points to remove them.' };
+  var TL_TOOLNAMES = [['pen', 'Pen'], ['point', 'Points'], ['curve', 'Curve'], ['line', 'Line'], ['square', 'Square'], ['ramp', 'Ramp'], ['tri', 'Triangle'], ['erase', 'Rubber']];
   /* the drawing tools, on the right just above the bar numbers; in full screen also track height and the shape behind */
   function tlTools(full) {
     var tools = h('div', { class: 'seg tl-toolset', role: 'group', 'aria-label': 'Drawing tool' }, TL_TOOLNAMES.map(function (t) {
@@ -1577,7 +1642,7 @@
     ['Effects', ['Each layer has eight slots. Choose an effect per slot and switch it on or off. Loading the same effect twice uses the later slot, except Spin, which adds up.', 'Auto speed: every effect has an Auto speed slider, which starts at Off. Turn it up and the effect moves by itself: its main settings travel smoothly from zero to the values you set and back again, faster as Auto speed rises. The values you set are the furthest the effect goes.', 'Stretch pulls the object apart along X, Y or Z. The middle gives way first and the ends follow, so a spiral ball opens at its waist before its poles move. Amount is how far the pull has gone, Elasticity is how much the middle leads the ends (0% stretches evenly), and Length is how long the object gets when fully stretched. Turn up Auto speed to make it pull apart and spring back by itself.', 'Four more effects: Ball wraps the flat picture over a dome, like a fisheye lens with a set radius. Grid draws the picture in every cell of a grid, from 2 x 2 to 5 x 5. Flower swells and pinches the outline in petals round the centre, and can turn. Shear leans the picture sideways or upward.', 'Jump makes the object leap between two places. It shows at its own position, vanishes, shows at the second position, vanishes, and repeats. Distance sets how far the second place is, and Axis chooses X, Y or Z. Visible for and Hidden for are locked to the tempo: 1/32, 1/16, 1/8, 1/4 or 1/2 of a bar, 1 bar, or 2, 4, 8, 16 or 32 bars. Set Hidden for to No gap to jump without disappearing.']],
     ['Effects pins', ['An effects pin switches a layer to a different set of effects at an exact moment, as a script pin switches its script. Press + Effects pin on a layer in the timeline (or tap its Effects row). The Effects tab opens with the pin\'s effects: set up all eight slots as you like and press Done. The layer then gets its own effects back, and the pin keeps what you set.', 'While the timeline plays, from each pin onward the layer uses that pin\'s effects; before the first pin it uses its own. Drag a pin to move it, tap it to see what it holds, double-tap it to edit it. Use the layer\'s effects now copies the layer\'s current effects into the pin.', 'An effect setting that also has its own automation lane follows the lane, not the pins.', 'Pin lengths: every script pin and effects pin shows how far it reaches, with a grip at its end. Drag the grip to make the pin shorter: after its end the layer goes back to its own script or effects until the next pin. Drag it all the way to the next pin to make it last until that pin again. Moving a pin keeps its length.']],
     ['Undo and redo', ['Undo and Redo are at the top, left of Code (Cmd+Z and Shift+Cmd+Z on a keyboard). They step back and forward through your changes to the work: layers and shapes, effects, scripts, notes, lanes, pins, modulation and settings. A drag or a run of quick changes counts as one step. Up to 60 steps are kept while the app is open.', 'They leave the view, the open panels, the selected layer and your saved presets as they are. Text you are typing in the code editor has its own undo.']],
-    ['Timeline drawing tools', ['The tools sit on the right, just above the bar numbers. Pen: drag to draw freely. Points: tap a lane to add a point, drag a point to move it, double-tap a point to delete it; the selected point\'s curve to the next one (Ease, Linear, Hold or Curve) is chosen in the bar at the top. Curve: as Points, but each new point is a curve with two handles (shown when the point is selected): drag them to bend the curve exactly. Line: drag from where a straight line starts to where it ends. Square, Ramp and Triangle: drag across bars to draw that pattern, one step per Snap length, between the height where you started and the height where you let go. Erase: drag across points to remove them.', 'Snap places everything on 1 bar, 1/2, 1/4, 1/8, 1/16 or 1/32 bar steps (Off still uses 1/64 bar).', 'Loops: drag across the bar numbers. Next to the Loop button, choose Loop in bars, 1/2 bars or 1/4 bars to set the loop in those steps, for loops as short as a quarter of a bar.', 'Full screen (top right of the timeline) adds Track height, to make every lane taller for precise editing, and Shape, which shows the scope through the timeline while you edit; Cover sets how much the timeline covers it.']],
+    ['Timeline drawing tools', ['The tools sit on the right, just above the bar numbers. Pen: draw freely; when you let go, it keeps only the points the shape needs (it stays within about 1% of your line) and joins them with smooth curves, so the movement is fluid and the points are few enough to edit. Points: tap a lane to add a point, drag a point to move it, double-tap a point to delete it; the selected point\'s curve to the next one (Ease, Linear, Hold or Curve) is chosen in the bar at the top. Curve: as Points, but each new point is a curve with two handles (shown when the point is selected): drag them to bend the curve exactly. Line: drag from where a straight line starts to where it ends. Square, Ramp and Triangle: drag across bars to draw that pattern, one step per Snap length, between the height where you started and the height where you let go. Rubber: swipe over points to remove just the ones you touch.', 'Snap places everything on 1 bar, 1/2, 1/4, 1/8, 1/16 or 1/32 bar steps (Off still uses 1/64 bar).', 'Loops: drag across the bar numbers. Next to the Loop button, choose Loop in bars, 1/2 bars or 1/4 bars to set the loop in those steps, for loops as short as a quarter of a bar.', 'Full screen (top right of the timeline) adds Track height, to make every lane taller for precise editing, and Shape, which shows the scope through the timeline while you edit; Cover sets how much the timeline covers it.']],
     ['Automation', ['Long-press or right-click any control to add a timeline lane, learn a MIDI knob, type a value or reset.', 'Tempo lane: press + Tempo lane in the timeline to draw the tempo over time. Playback, notes, pins, tempo-synced effects and scripts all speed up and slow down with it. This is for use on its own; inside a host such as AUM or GarageBand the host sets the tempo.', 'In the timeline, Draw lets you drag across a lane to draw its curve. Edit lets you tap to add keyframes, drag them, and choose Ease, Linear or Hold.', 'Each layer has its own colour block. Effect lanes take the colour of their effect. Full screen opens the whole timeline; use + Add lane on any layer.']],
     ['Piano roll', ['Every layer has its own piano roll: open it from the layer\'s colour block in the timeline or from the Layer tab. Double-tap a note to delete it. Draw adds notes on the grid and drags them longer. Select moves notes and resizes them from their right edge. Erase removes them. Scroll lets you pan on a touch screen.', 'Notes play when the timeline plays. A layer with notes sounds only during them and follows their pitch (with Keytrack on). Each layer plays one note at a time.']],
     ['Script pins', ["A script pin changes what a layer does at an exact moment. From the pin onward the layer runs the pinned script, until the next pin on that layer. For example: Typewriter at bar 1, Trail blur at bar 5, Disintegrate and reform at bar 9. Each layer has its own row of pins.", "Add a pin: press + Script pin on a layer's colour block in the timeline, or tap an empty spot on the pin strip (the Scripts row in the timeline, or the strip above the notes in the piano roll). Then choose a script from the list. You can also choose to switch the script off from that point.", "Move a pin: drag it along the strip. It snaps to the grid.", "Swap a pin's script: double-tap the pin, or select it and press Change script. Swapping resets that pin's sliders to the new script's starting values.", "Delete a pin: select it and press Delete pin.", "Pin sliders: tap a pin once to select it. A panel opens at the bottom with the sliders that script declares. Every pin keeps its own slider settings, so the same script pinned twice can look different each time. Slider defaults puts them back to the script's starting values. Done closes the panel.", "Preview: while the timeline is stopped, the selected pin runs on its layer so you can tune it by eye. Press Done to return the layer to its own script. While the timeline is playing, slider changes are heard and seen straight away if that pin is the one playing.", "Before the first pin, the layer runs its own script from the code window. The sliders in the code window and Mod tab belong to that script only and do not change pinned scripts.", "Pins follow the section looper, and are saved with the preset together with their slider settings. Clear layer removes a layer's pins.", "Good to know: the switch between pins is instant, with no crossfade. Pin sliders hold one value per pin and cannot be automated with timeline lanes. Pins are placed on the grid, in the same way as notes."]],

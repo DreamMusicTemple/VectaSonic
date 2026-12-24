@@ -353,3 +353,8 @@ body:has(#bot.full.see) #tiles { visibility: hidden; }
 
 /* undo and redo in the top bar */
 #top .undo button:disabled { opacity: .35; }
+
+/* Rubber: the points to swipe over, and the rubber under the finger */
+.key.dot { pointer-events: none; }
+.rubber { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; border-radius: 22px; border: 2px solid var(--ink); background: rgba(255, 255, 255, .12); pointer-events: none; }
+.lane .tr.t-erase { cursor: cell; }
