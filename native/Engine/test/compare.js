@@ -20,7 +20,7 @@ function send(m) {
     case 'pinvals': cmds.push(`pinvals ${m.l} ${valStr(m.vals)}`); break;
     case 'beat': cmds.push(`beat ${m.v}`); break;
     case 'song': cmds.push(`song ${m.bars} ${m.loopOn ? 1 : 0} ${m.loopA} ${m.loopB} ${m.lanes.length} ` + m.lanes.map((ln) => `${ln.a} ${ln.i} ${ln.keys.length} ${ln.keys.join(' ')}`).join(' ') + ' ' + m.notes.map((n) => n.length + (n.length ? ' ' + n.join(' ') : '')).join(' ')); break;
-    case 'pins': cmds.push(`pins ${m.l} ${m.pins.length} ` + m.pins.map((q) => `${q.t} ${q.src ? hex(q.src) : '-'} ${valStr(q.vals)}`).join(' ')); break;
+    case 'pins': cmds.push(`pins ${m.l} ${m.pins.length} ` + m.pins.map((q) => `${q.t} ${q.e > q.t ? q.e : -1} ${q.src ? hex(q.src) : '-'} ${valStr(q.vals)}`).join(' ')); break;
     case 'play': cmds.push(`play ${m.on ? 1 : 0} ${m.pos || 0}`); break;
     case 'host': cmds.push(`host ${m.on ? 1 : 0} ${m.pos || 0}`); break;
     case 'lnote': cmds.push(`lnote ${m.l} ${m.on ? 1 : 0} ${m.n || 0}`); break;
@@ -330,6 +330,9 @@ fresh(); send({ t: 'all', buf: base() }); send({ t: 'script', l: 0, src: 'vec2 p
   send({ t: 'play', on: 0 }); run('timeline stopped again', 80);
   send(song({ loopOn: true, loopA: 1, loopB: 2, lanes: [{ a: 1, i: 0, keys: [0, 60, 1, 8, 240, 1] }, { a: 109, i: 0, keys: [4, 0, 1, 8, 180, 1] }] })); send({ t: 'play', on: 1, pos: 0 }); run('loop with tempo lane', 900);
   send({ t: 'host', on: 1, pos: 2.25 }); run('host transport at 2.25', 60); send({ t: 'host', on: 1, pos: 6.5 }); run('host transport at 6.5', 60); send({ t: 'host', on: 0, pos: 6.5 }); run('host stopped', 60);
+  send(song({ loopOn: true, loopA: 2.5, loopB: 2.75, lanes: [{ a: 109, i: 0, keys: [8, 0, 1, 12, 180, 1] }] })); send({ t: 'play', on: 1, pos: 0 }); run('quarter-bar loop', 200);
+  send(song({ loopOn: true, loopA: 1, loopB: 1.5 })); send({ t: 'play', on: 1, pos: 0 }); run('half-bar loop', 200);
+  send({ t: 'pins', l: 0, pins: [{ t: 0.5, e: 1.25, src: half, vals: { k: 0.6 } }, { t: 2, e: 2.5, src: '', vals: {} }] }); send(song({ loopOn: true, loopA: 0, loopB: 1 })); send({ t: 'play', on: 1, pos: 0 }); run('pins that end (back to the layer\'s own script)', 300);
   send(song({ bars: 128 })); send({ t: 'play', on: 1, pos: 500 }); run('128 bars', 100); send({ t: 'noscript', l: 0 }); send({ t: 'pins', l: 0, pins: [] }); run('pins and script removed', 60);
 }
 fs.writeFileSync(tmp + '/vs_cmds.txt', cmds.join('\n') + '\n');

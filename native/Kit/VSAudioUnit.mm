@@ -499,7 +499,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
         std::vector<vs::PinSource> list;
         if ([m[@"pins"] isKindOfClass:NSArray.class]) for (id q in (NSArray *)m[@"pins"]) {
             if (![q isKindOfClass:NSDictionary.class]) continue;
-            vs::PinSource ps; ps.t = numberFrom(q[@"t"], -1); ps.src = stringFrom(q[@"src"]); ps.vals = valuesFrom(q[@"vals"]); list.push_back(std::move(ps));
+            vs::PinSource ps; ps.t = numberFrom(q[@"t"], -1); ps.e = numberFrom(q[@"e"], -1); ps.src = stringFrom(q[@"src"]); ps.vals = valuesFrom(q[@"vals"]); list.push_back(std::move(ps));
         }
         compiledPins = vs::Engine::compilePins(list);
     }
@@ -582,7 +582,7 @@ bool truthy(id obj) { return [obj isKindOfClass:NSNumber.class] && [obj doubleVa
         } else if ([t isEqualToString:@"stackvals"] && layerOK) {
             e->stackVals(l, (int)numberFrom(m[@"i"], -1), valuesFrom(m[@"vals"]));
         } else if ([t isEqualToString:@"song"]) {
-            vs::Song sg; sg.bars = (int)numberFrom(m[@"bars"], 16); sg.loopOn = truthy(m[@"loopOn"]); sg.loopA = (int)numberFrom(m[@"loopA"], 0); sg.loopB = (int)numberFrom(m[@"loopB"], 4);
+            vs::Song sg; sg.bars = (int)numberFrom(m[@"bars"], 16); sg.loopOn = truthy(m[@"loopOn"]); sg.loopA = numberFrom(m[@"loopA"], 0); sg.loopB = numberFrom(m[@"loopB"], 4);
             if ([m[@"lanes"] isKindOfClass:NSArray.class]) for (id ln in (NSArray *)m[@"lanes"]) {
                 if (![ln isKindOfClass:NSDictionary.class] || ![ln[@"keys"] isKindOfClass:NSArray.class]) continue;
                 vs::Lane lane; lane.a = (int)numberFrom(ln[@"a"], -1); lane.i = (int)numberFrom(ln[@"i"], 0);

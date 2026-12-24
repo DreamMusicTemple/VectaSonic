@@ -571,7 +571,9 @@ function VSEngineFactory() {
         /* song: bars, loop, lanes [{ a, i, keys: [t, v, curve, ...] }] and notes per layer [t, d, n, ...]; curve 0 ease, 1 linear, 2 hold; i 1 = whole steps, 2 = on/off */
         case 'song': {
           const sg = this.song, bars = [16, 32, 64, 96, 128].indexOf(m.bars) >= 0 ? m.bars : 16;
-          sg.bars = bars; sg.loopOn = !!m.loopOn; sg.loopA = Math.max(0, Math.min(bars - 1, m.loopA | 0)); sg.loopB = Math.max(sg.loopA + 1, Math.min(bars, m.loopB | 0));
+          sg.bars = bars; sg.loopOn = !!m.loopOn; /* loop ends in quarter bars, so a loop can be half or a quarter of a bar */
+          const qb = (v) => Math.round((+v || 0) * 4) / 4;
+          sg.loopA = Math.max(0, Math.min(bars - 0.25, qb(m.loopA))); sg.loopB = Math.max(sg.loopA + 0.25, Math.min(bars, qb(m.loopB)));
           sg.lanes = (m.lanes || []).filter((ln) => ln && ln.a >= 0 && ln.a < NP && ln.keys && ln.keys.length >= 3).map((ln) => ({ a: ln.a | 0, i: ln.i | 0, keys: Float64Array.from(ln.keys.slice(0, Math.floor(ln.keys.length / 3) * 3)) }));
           sg.notes = [0, 1, 2, 3].map((l) => { const a = (m.notes && m.notes[l]) || []; return Float64Array.from(a.slice(0, Math.floor(a.length / 3) * 3)); });
           break;
@@ -581,8 +583,10 @@ function VSEngineFactory() {
           const list = [];
           (m.pins || []).slice(0, 64).forEach((q) => {
             if (!q || !(q.t >= 0)) return;
-            if (!q.src) { list.push({ t: +q.t, c: null, vals: {} }); return; }
-            try { const c = compile(q.src); c.env.lv = this.lv; list.push({ t: +q.t, c: c, vals: q.vals || {} }); } catch (e) { /* a pin whose script does not compile is skipped */ }
+            /* e: where the pin ends (its layer goes back to its own script), or -1 to last until the next pin */
+            const e = q.e > q.t ? +q.e : -1;
+            if (!q.src) { list.push({ t: +q.t, e, c: null, vals: {} }); return; }
+            try { const c = compile(q.src); c.env.lv = this.lv; list.push({ t: +q.t, e, c: c, vals: q.vals || {} }); } catch (e) { /* a pin whose script does not compile is skipped */ }
           });
           this.pins[m.l] = list; L.pforce = true;
           break;
@@ -635,6 +639,7 @@ function VSEngineFactory() {
           const L = this.L[l], pins = this.pins[l], nt = sg.notes[l];
           let idx = -1, bt = -1;
           for (let j = 0; j < pins.length; j++) if (pins[j].t <= b && pins[j].t >= bt) { idx = j; bt = pins[j].t; }
+          if (idx >= 0 && pins[idx].e >= 0 && b >= pins[idx].e) idx = -1;
           if (idx !== L.pcur || L.pforce) {
             L.pcur = idx; L.pforce = false; L.rg = 0; L.errSent = false;
             if (idx >= 0) { L.cs = pins[idx].c; L.pin = true; L.pv = pins[idx].vals; } else { L.cs = L.own; L.pin = false; }

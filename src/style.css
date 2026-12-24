@@ -341,3 +341,12 @@ body:has(#bot.full.see) #tiles { visibility: hidden; }
 .pin.fxpin { border-style: dashed; }
 .pin.fxpin.editing { box-shadow: 0 0 0 2px #FFFFFF; }
 .fxpinbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-color: var(--acc); }
+
+/* pin lengths: the span a pin covers, and the grip at its end */
+.pspan { position: absolute; top: 4px; height: 30px; border-radius: 0 4px 4px 0; background: color-mix(in srgb, var(--pc) 14%, transparent); pointer-events: none; }
+.pspan.set { background: color-mix(in srgb, var(--pc) 32%, transparent); }
+.pgrip { position: absolute; top: 1px; width: 24px; height: 36px; min-height: 0; margin-left: -12px; padding: 0; border: 0; background: none; cursor: ew-resize; touch-action: none; z-index: 2; }
+.pgrip::after { content: ''; position: absolute; left: 10px; top: 7px; width: 4px; height: 22px; border-radius: 2px; background: var(--pc); }
+/* the loop drawn exactly on the bar numbers, also for half and quarter bars */
+.tl-ruler { position: relative; }
+.loopband { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--acc) 28%, transparent); border-left: 2px solid var(--acc); border-right: 2px solid var(--acc); box-sizing: border-box; pointer-events: none; }

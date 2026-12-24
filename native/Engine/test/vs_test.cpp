@@ -37,7 +37,7 @@ int main(int argc, char** argv) {
         else if (c == "stackvals") { int l, i; in >> l >> i; e->stackVals(l, i, vals(in)); }
         else if (c == "pinvals") { int l; in >> l; e->setPinVals(l, vals(in)); }
         else if (c == "song") { Song sg; int lo, nl; in >> sg.bars >> lo >> sg.loopA >> sg.loopB >> nl; sg.loopOn = lo; for (int i = 0; i < nl; i++) { Lane ln; int nk; in >> ln.a >> ln.i >> nk; ln.keys.resize(nk); for (auto& x : ln.keys) in >> x; sg.lanes.push_back(ln); } for (int l = 0; l < NL; l++) { int nn; in >> nn; sg.notes[l].resize(nn); for (auto& x : sg.notes[l]) in >> x; } e->setSong(std::move(sg)); }
-        else if (c == "pins") { int l, n; in >> l >> n; std::vector<PinSource> ps; for (int i = 0; i < n; i++) { PinSource q; std::string h; in >> q.t >> h; q.src = h == "-" ? "" : unhex(h); q.vals = vals(in); ps.push_back(q); } e->setPins(l, ps); }
+        else if (c == "pins") { int l, n; in >> l >> n; std::vector<PinSource> ps; for (int i = 0; i < n; i++) { PinSource q; std::string h; in >> q.t >> q.e >> h; q.src = h == "-" ? "" : unhex(h); q.vals = vals(in); ps.push_back(q); } e->setPins(l, ps); }
         else if (c == "play") { int on; double at; in >> on >> at; e->play(on != 0, at); }
         else if (c == "host") { int on; double at; in >> on >> at; e->hostTransport(on != 0, at); }
         else if (c == "beat") { double v; in >> v; e->setBeat(v); }

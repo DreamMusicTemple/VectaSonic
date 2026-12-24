@@ -231,7 +231,7 @@
     return {
       v: 2, params: p, custom: {}, lanes: [], midi: {}, user: [], chain: { loop: true, withPlay: false, steps: [] }, preset: '', loop: { on: false, a: 0, b: 4 }, bars: 16, lfos: modList(), sel: 0, view: 'quad', tab: 'layer', rate: 48000,
       layers: [{ shape: 'Lissajous 3:2' }, { shape: 'Rose' }, { shape: 'Cube' }, { shape: 'Spiral' }].map(function (L) { L.script = SCRIPT0; L.sliders = []; L.mod = false; L.notes = []; L.fxpins = []; L.pins = []; L.stack = []; L.stackMode = 'par'; L.stackBeats = 4; L.adds = []; L.grid = ['', '', '', '', '', '', '', '']; L.text = { str: 'VEKTUR SONIC', font: 'Vector', depth: 0 }; return L; }),
-      ui: { theme: 'phosphor', code: false, controls: true, timeline: true, keys: false, fs: false, hide: false, opacity: 60, link: true, monitor: true, tlFull: false, draw: true, tlZoom: 1, saver: false, awake: false, tlTool: 'pen', tlSnap: 0.5, tlLaneH: 104, tlShape: false, tlVeil: 55 }
+      ui: { theme: 'phosphor', code: false, controls: true, timeline: true, keys: false, fs: false, hide: false, opacity: 60, link: true, monitor: true, tlFull: false, draw: true, tlZoom: 1, saver: false, awake: false, tlTool: 'pen', tlSnap: 0.5, tlLaneH: 104, tlShape: false, tlVeil: 55, loopGrid: 1 }
     };
   }
   function cleanVals(v) { var o = {}, k; if (v && typeof v === 'object') for (k in v) if (typeof v[k] === 'number' && isFinite(v[k])) o[k] = v[k]; return o; }
@@ -269,10 +269,10 @@
     var NB = d.bars * 4;
     for (a in d.params) if (o.params && typeof o.params[a] === 'number' && isFinite(o.params[a])) d.params[a] = clamp(o.params[a], PARAMS[a].min, PARAMS[a].max);
     if (Array.isArray(o.layers)) o.layers.slice(0, NL).forEach(function (L, i) {
-      if (L && Array.isArray(L.fxpins)) d.layers[i].fxpins = L.fxpins.filter(function (q) { return q && isFinite(q.t) && Array.isArray(q.fx) && q.fx.length === FXO.length; }).slice(0, 64).map(function (q) { return { t: clamp(+q.t, 0, NB - 0.25), fx: q.fx.map(function (v) { return isFinite(+v) ? +v : 0; }) }; });
+      if (L && Array.isArray(L.fxpins)) d.layers[i].fxpins = L.fxpins.filter(function (q) { return q && isFinite(q.t) && Array.isArray(q.fx) && q.fx.length === FXO.length; }).slice(0, 64).map(function (q) { return { t: clamp(+q.t, 0, NB - 0.25), e: isFinite(+q.e) && +q.e > +q.t ? clamp(+q.e, 0, NB) : -1, fx: q.fx.map(function (v) { return isFinite(+v) ? +v : 0; }) }; });
       if (L && Array.isArray(L.fxBase) && L.fxBase.length === FXO.length) d.layers[i].fxBase = L.fxBase.map(function (v) { return +v || 0; });
     });
-    if (Array.isArray(o.layers)) o.layers.slice(0, NL).forEach(function (L, i) { if (L && typeof L.shape === 'string') d.layers[i].shape = L.shape; if (L && typeof L.script === 'string') d.layers[i].script = L.script; if (L && Array.isArray(L.sliders)) d.layers[i].sliders = L.sliders; if (L && L.mod === true) d.layers[i].mod = true; if (L && L.sv === true) d.layers[i].sv = true; if (L && Array.isArray(L.stack)) d.layers[i].stack = L.stack.filter(function (q) { return q && typeof q.code === 'string' && q.code; }).slice(0, 8).map(function (q) { return { name: String(q.name || 'Script').slice(0, 40), code: q.code, vals: cleanVals(q.vals) }; }); if (L && L.stackMode === 'seq') d.layers[i].stackMode = 'seq'; if (L && isFinite(L.stackBeats) && L.stackBeats > 0) d.layers[i].stackBeats = clamp(+L.stackBeats, 0.125, 64); if (L && Array.isArray(L.pins)) d.layers[i].pins = L.pins.filter(function (q) { return q && isFinite(q.t) && typeof q.code === 'string'; }).slice(0, 64).map(function (q) { return { t: clamp(+q.t, 0, NB - 0.25), name: String(q.name || 'Script').slice(0, 40), code: q.code, vals: (function (v) { var o = {}, k; if (v && typeof v === 'object') for (k in v) if (typeof v[k] === 'number' && isFinite(v[k])) o[k] = v[k]; return o; })(q.vals) }; }).sort(function (a, b) { return a.t - b.t; }); if (L && Array.isArray(L.notes)) d.layers[i].notes = L.notes.filter(function (n) { return n && isFinite(n.t) && isFinite(n.d) && isFinite(n.n) && n.d > 0; }).slice(0, 2000).map(function (n) { return { t: clamp(+n.t, 0, NB - 0.25), d: clamp(+n.d, 0.25, NB), n: clamp(Math.round(n.n), 0, 127) }; }); if (L && Array.isArray(L.grid)) d.layers[i].grid = [0, 1, 2, 3, 4, 5, 6, 7].map(function (k) { return typeof L.grid[k] === 'string' ? L.grid[k].slice(0, 300) : ''; }); if (L && Array.isArray(L.adds)) d.layers[i].adds = L.adds.slice(0, 4).map(function (q) { return typeof q === 'string' ? q.slice(0, 80) : ''; }); if (L && L.text && typeof L.text.str === 'string') d.layers[i].text = { str: L.text.str.slice(0, 120), font: String(L.text.font || 'Vector'), depth: clamp(+L.text.depth || 0, 0, 0.5) }; });
+    if (Array.isArray(o.layers)) o.layers.slice(0, NL).forEach(function (L, i) { if (L && typeof L.shape === 'string') d.layers[i].shape = L.shape; if (L && typeof L.script === 'string') d.layers[i].script = L.script; if (L && Array.isArray(L.sliders)) d.layers[i].sliders = L.sliders; if (L && L.mod === true) d.layers[i].mod = true; if (L && L.sv === true) d.layers[i].sv = true; if (L && Array.isArray(L.stack)) d.layers[i].stack = L.stack.filter(function (q) { return q && typeof q.code === 'string' && q.code; }).slice(0, 8).map(function (q) { return { name: String(q.name || 'Script').slice(0, 40), code: q.code, vals: cleanVals(q.vals) }; }); if (L && L.stackMode === 'seq') d.layers[i].stackMode = 'seq'; if (L && isFinite(L.stackBeats) && L.stackBeats > 0) d.layers[i].stackBeats = clamp(+L.stackBeats, 0.125, 64); if (L && Array.isArray(L.pins)) d.layers[i].pins = L.pins.filter(function (q) { return q && isFinite(q.t) && typeof q.code === 'string'; }).slice(0, 64).map(function (q) { return { t: clamp(+q.t, 0, NB - 0.25), e: isFinite(+q.e) && +q.e > +q.t ? clamp(+q.e, 0, NB) : -1, name: String(q.name || 'Script').slice(0, 40), code: q.code, vals: (function (v) { var o = {}, k; if (v && typeof v === 'object') for (k in v) if (typeof v[k] === 'number' && isFinite(v[k])) o[k] = v[k]; return o; })(q.vals) }; }).sort(function (a, b) { return a.t - b.t; }); if (L && Array.isArray(L.notes)) d.layers[i].notes = L.notes.filter(function (n) { return n && isFinite(n.t) && isFinite(n.d) && isFinite(n.n) && n.d > 0; }).slice(0, 2000).map(function (n) { return { t: clamp(+n.t, 0, NB - 0.25), d: clamp(+n.d, 0.25, NB), n: clamp(Math.round(n.n), 0, 127) }; }); if (L && Array.isArray(L.grid)) d.layers[i].grid = [0, 1, 2, 3, 4, 5, 6, 7].map(function (k) { return typeof L.grid[k] === 'string' ? L.grid[k].slice(0, 300) : ''; }); if (L && Array.isArray(L.adds)) d.layers[i].adds = L.adds.slice(0, 4).map(function (q) { return typeof q === 'string' ? q.slice(0, 80) : ''; }); if (L && L.text && typeof L.text.str === 'string') d.layers[i].text = { str: L.text.str.slice(0, 120), font: String(L.text.font || 'Vector'), depth: clamp(+L.text.depth || 0, 0, 0.5) }; });
     if (o.custom && typeof o.custom === 'object') d.custom = o.custom;
     if (Array.isArray(o.lanes)) d.lanes = o.lanes.filter(function (ln) { return ln && PARAMS[ln.a] && Array.isArray(ln.keys); });
     if (o.midi && typeof o.midi === 'object') d.midi = o.midi;
@@ -280,7 +280,7 @@
     if (Array.isArray(o.lfos)) d.lfos = modList().map(function (x, i) { return cleanLfo(o.lfos[i], i); });
     if (Array.isArray(o.user)) d.user = o.user.filter(function (u) { return u && typeof u.name === 'string' && u.data; });
     if (typeof o.preset === 'string') d.preset = o.preset;
-    if (o.loop && isFinite(o.loop.a) && isFinite(o.loop.b)) { var la = clamp(Math.round(o.loop.a), 0, d.bars - 1), lb = clamp(Math.round(o.loop.b), la + 1, d.bars); d.loop = { on: !!o.loop.on, a: la, b: lb }; }
+    if (o.loop && isFinite(o.loop.a) && isFinite(o.loop.b)) { var la = clamp(Math.round(o.loop.a * 4) / 4, 0, d.bars - 0.25), lb = clamp(Math.round(o.loop.b * 4) / 4, la + 0.25, d.bars); d.loop = { on: !!o.loop.on, a: la, b: lb }; }
     if (o.ui) for (a in d.ui) if (typeof o.ui[a] === typeof d.ui[a]) d.ui[a] = o.ui[a];
     if (['quad', 'stack', 'solo', 'master'].indexOf(o.view) >= 0) d.view = o.view;
     if (typeof o.sel === 'number') d.sel = clamp(o.sel | 0, 0, 3);
@@ -290,6 +290,7 @@
     d.layers.forEach(function (L, i) { if (L.fxBase) { FXO.forEach(function (o, j) { if (d.params[100 + i * 100 + o] !== undefined) d.params[100 + i * 100 + o] = L.fxBase[j]; }); delete L.fxBase; } });
     if (TL_TOOLS.indexOf(d.ui.tlTool) < 0) d.ui.tlTool = d.ui.draw ? 'pen' : 'point';
     if (TL_SNAPS.map(function (x) { return x[0]; }).indexOf(d.ui.tlSnap) < 0) d.ui.tlSnap = 0.5;
+    if ([1, 0.5, 0.25].indexOf(d.ui.loopGrid) < 0) d.ui.loopGrid = 1;
     d.ui.tlLaneH = clamp(d.ui.tlLaneH, 56, 360); d.ui.tlVeil = clamp(d.ui.tlVeil, 0, 95);
     return d;
   }
@@ -508,7 +509,7 @@
       notes: S.layers.map(function (L) { var k = []; L.notes.forEach(function (n) { k.push(n.t, n.d, n.n); }); return k; }) });
     for (var l = 0; l < NL; l++) {
       var sig = JSON.stringify(S.layers[l].pins);
-      if (sig !== pinSig[l]) { pinSig[l] = sig; send({ t: 'pins', l: l, pins: S.layers[l].pins.map(function (q) { return { t: q.t, src: q.code, vals: q.vals || {} }; }) }); }
+      if (sig !== pinSig[l]) { pinSig[l] = sig; send({ t: 'pins', l: l, pins: S.layers[l].pins.map(function (q) { return { t: q.t, e: q.e > q.t ? q.e : -1, src: q.code, vals: q.vals || {} }; }) }); }
     }
   }
   function sendSong() { if (!songT) songT = setTimeout(songNow, 60); }
@@ -843,7 +844,11 @@
       FXO.forEach(function (o, j) {
         var a = b + o, p = PARAMS[a]; if (!p || laneOf(a) >= 0) return;
         if (!pins.some(function (q) { return q.fx[j] !== base[j]; })) return;
-        var k = [0, base[j], 2]; pins.forEach(function (q) { if (q.t > 0) k.push(q.t, q.fx[j], 2); else k[1] = q.fx[j]; });
+        var k = [0, base[j], 2]; pins.forEach(function (q, n) {
+          if (q.t > 0) k.push(q.t, q.fx[j], 2); else k[1] = q.fx[j];
+          /* a pin with an end gives the layer its own effects back there (unless the next pin starts at once) */
+          var nx = pins[n + 1]; if (q.e > q.t && (!nx || q.e < nx.t)) k.push(q.e, base[j], 2);
+        });
         out.push({ a: a, i: p.bool ? 2 : p.disc ? 1 : 0, keys: k });
       });
     });

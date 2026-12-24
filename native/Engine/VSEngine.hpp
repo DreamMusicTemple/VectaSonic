@@ -32,9 +32,9 @@ struct ScriptResult { bool ok = false; bool gen = false; std::string err; std::v
 struct StackItem { std::string src; std::vector<std::pair<std::string, double>> vals; };
 struct StackError { int i; std::string err; };
 struct Lane { int a = 0, i = 0; std::vector<double> keys; };              // keys: t, v, curve (0 ease, 1 linear, 2 hold), ...
-struct Pin { double t = 0; std::unique_ptr<Script> c; std::vector<std::pair<std::string, double>> vals; };
-struct PinSource { double t = 0; std::string src; std::vector<std::pair<std::string, double>> vals; };
-struct Song { int bars = 16; bool loopOn = false; int loopA = 0, loopB = 4; std::vector<Lane> lanes; std::vector<double> notes[NL]; };
+struct Pin { double t = 0, e = -1; std::unique_ptr<Script> c; std::vector<std::pair<std::string, double>> vals; };
+struct PinSource { double t = 0, e = -1; std::string src; std::vector<std::pair<std::string, double>> vals; };
+struct Song { int bars = 16; bool loopOn = false; double loopA = 0, loopB = 4; std::vector<Lane> lanes; std::vector<double> notes[NL]; };
 
 struct Layer {
     std::vector<float> tab, base; int bn = 0, n = 0; double ph = 0; long long cyc = 0; double spin[3] = { 0, 0, 0 }; float m[9] = { 0 };
@@ -147,7 +147,7 @@ public:
         std::vector<Pin> out;
         for (size_t i = 0; i < list.size() && i < 64; i++) {
             const PinSource& q = list[i]; if (!(q.t >= 0)) continue;
-            Pin p; p.t = q.t;
+            Pin p; p.t = q.t; p.e = q.e > q.t ? q.e : -1;
             if (!q.src.empty()) { try { p.c.reset(new Script(q.src)); p.vals = q.vals; } catch (const std::exception&) { continue; } }
             out.push_back(std::move(p));
         }
@@ -220,7 +220,9 @@ public:
     void setBeat(double v) { if (!playing && std::fabs(beat - v) > 0.06) beat = v; }
     void setSong(Song&& sg) {
         static const int ok[5] = { 16, 32, 64, 96, 128 }; bool found = false; for (int b : ok) if (sg.bars == b) found = true; if (!found) sg.bars = 16;
-        sg.loopA = std::max(0, std::min(sg.bars - 1, sg.loopA)); sg.loopB = std::max(sg.loopA + 1, std::min(sg.bars, sg.loopB));
+        // loop ends in quarter bars, so a loop can be half or a quarter of a bar
+        sg.loopA = std::round(sg.loopA * 4) / 4; sg.loopB = std::round(sg.loopB * 4) / 4;
+        sg.loopA = std::max(0.0, std::min(sg.bars - 0.25, sg.loopA)); sg.loopB = std::max(sg.loopA + 0.25, std::min((double)sg.bars, sg.loopB));
         std::vector<Lane> good; for (auto& ln : sg.lanes) if (ln.a >= 0 && ln.a < NP && ln.keys.size() >= 3) { ln.keys.resize(ln.keys.size() / 3 * 3); good.push_back(std::move(ln)); }
         sg.lanes = std::move(good);
         for (auto& nt : sg.notes) nt.resize(nt.size() / 3 * 3);
@@ -574,6 +576,7 @@ private:
                 Layer& y = L[l]; const std::vector<Pin>& pl = pins[l]; const std::vector<double>& nt = sg.notes[l];
                 int idx = -1; double bt = -1;
                 for (int j = 0; j < (int)pl.size(); j++) if (pl[j].t <= b && pl[j].t >= bt) { idx = j; bt = pl[j].t; }
+                if (idx >= 0 && pl[idx].e >= 0 && b >= pl[idx].e) idx = -1;   // the pin has ended: back to the layer's own script
                 if (idx != y.pcur || y.pforce) {
                     y.pcur = idx; y.pforce = false; y.rg = 0; y.errSent = false;
                     if (idx >= 0) { y.cs = pl[idx].c.get(); y.pin = true; y.pinVals = &pl[idx].vals; } else { y.cs = y.own.get(); y.pin = false; y.pinVals = nullptr; }

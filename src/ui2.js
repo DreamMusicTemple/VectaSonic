@@ -1022,7 +1022,7 @@
     inner.append(h('div', { class: 'playhead' }));
     rc($('#timeline'), h('div', { class: 'tl-head' }, h('span', { class: 'sec', text: 'TIMELINE' }),
       btn(TL.playing ? 'Stop' : 'Play', function () { setPlaying(!TL.playing); buildTop(); buildTimeline(); }, 'mini play', TL.playing),
-      loopButton(buildTimeline),
+      loopButton(buildTimeline), loopGridSel(buildTimeline),
       len, h('div', { class: 'seg', role: 'group', 'aria-label': 'Timeline zoom' }, btn('−', function () { zoomTo(zoom / 2); }, 'mini'), btn('+', function () { zoomTo(zoom * 2); }, 'mini'), btn('Fit', function () { zoomTo(1); }, 'mini')),
       laneOf(1) < 0 ? btn('+ Tempo lane', function () { S.lanes.push({ a: 1, keys: [{ t: 0, v: gp(1), c: 'linear' }] }); save(); buildTimeline(); }, 'mini') : null,
       ed, h('span', { class: 'grow' }), h('span', { class: 'mono dim', id: 'tlpos', text: '1.1' }),
@@ -1052,15 +1052,32 @@
 
   /* ---------- section looper (shared by the timeline and the piano roll) ---------- */
   function loopChanged() { if (TL.playing) setPlaying(true); save(); }
-  function loopLabel() { return S.loop.on ? 'Loop ' + (S.loop.a + 1) + (S.loop.b - S.loop.a > 1 ? '–' + S.loop.b : '') : 'Loop off'; }
+  /* a place in bars as bar.beat (3.3 is bar 3, beat 3); whole bars as just the bar */
+  function barPos(x) { var bt = Math.round(x * 4); return (Math.floor(bt / 4) + 1) + (bt % 4 ? '.' + (bt % 4 + 1) : ''); }
+  function loopLabel() {
+    if (!S.loop.on) return 'Loop off';
+    var a = S.loop.a, b = S.loop.b, whole = a % 1 === 0 && b % 1 === 0;
+    return whole ? 'Loop ' + (a + 1) + (b - a > 1 ? '–' + b : '') : 'Loop ' + barPos(a) + ' (' + (b - a === 0.25 ? '1/4 bar' : b - a === 0.5 ? '1/2 bar' : b - a === 0.75 ? '3/4 bar' : (b - a) + ' bars') + ')';
+  }
+  /* the size of the steps a loop is drawn in on the bar numbers: whole, half or quarter bars */
+  function loopGridSel(after) {
+    var g = h('select', { id: 'loopGrid', 'aria-label': 'Loop steps' }, [[1, 'Loop in bars'], [0.5, 'Loop in 1/2 bars'], [0.25, 'Loop in 1/4 bars']].map(function (o) { return h('option', { value: o[0], selected: S.ui.loopGrid === o[0], text: o[1] }); }));
+    g.addEventListener('change', function () { S.ui.loopGrid = +g.value; save(); after(); });
+    return g;
+  }
   function loopButton(after) { return btn(loopLabel(), function () { S.loop.on = !S.loop.on; loopChanged(); after(); }, 'mini', S.loop.on); }
   function loopRuler(after) {
-    var ruler = h('div', { class: 'tl-ruler', role: 'group', 'aria-label': 'Bars. Drag across bars to set the loop.' }), start = -1, i;
-    for (i = 0; i < BARS; i++) ruler.append(h('span', { class: S.loop.on && i >= S.loop.a && i < S.loop.b ? 'in' : '', text: i + 1 }));
-    var barAt = function (e) { var r = ruler.getBoundingClientRect(); return clamp(Math.floor((e.clientX - r.left) / r.width * BARS), 0, BARS - 1); };
+    var ruler = h('div', { class: 'tl-ruler', role: 'group', 'aria-label': 'Bars. Drag across bars to set the loop.' }), start = -1, i, gs = S.ui.loopGrid || 1;
+    for (i = 0; i < BARS; i++) ruler.append(h('span', { class: S.loop.on && i + 1 > S.loop.a && i < S.loop.b ? 'in' : '', text: i + 1 }));
+    var band = h('div', { class: 'loopband' }); ruler.append(band);
+    var showBand = function () { band.hidden = !S.loop.on; band.style.left = (S.loop.a / BARS * 100) + '%'; band.style.width = ((S.loop.b - S.loop.a) / BARS * 100) + '%'; };
+    showBand();
+    /* the loop is set in steps of Loop steps: whole, half or quarter bars */
+    var barAt = function (e) { var r = ruler.getBoundingClientRect(); return clamp(Math.floor((e.clientX - r.left) / r.width * BARS / gs) * gs, 0, BARS - gs); };
     var set = function (e) {
-      var k = barAt(e); S.loop = { on: true, a: Math.min(start, k), b: Math.max(start, k) + 1 };
-      [].forEach.call(ruler.children, function (c, j) { c.className = j >= S.loop.a && j < S.loop.b ? 'in' : ''; });
+      var k = barAt(e); S.loop = { on: true, a: Math.min(start, k), b: Math.max(start, k) + gs };
+      [].forEach.call(ruler.querySelectorAll('span'), function (c, j) { c.className = j + 1 > S.loop.a && j < S.loop.b ? 'in' : ''; });
+      showBand();
     };
     ruler.addEventListener('pointerdown', function (e) { start = barAt(e); try { ruler.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } set(e); });
     ruler.addEventListener('pointermove', function (e) { if (start >= 0) set(e); });
@@ -1428,7 +1445,7 @@
       b.style.left = (pin.t / BEATS * 100) + '%'; b.style.setProperty('--pc', 'hsl(' + hue + ',85%,62%)');
       var moved = false, held = false, x0 = 0, t0 = 0;
       b.addEventListener('pointerdown', function (e) { e.stopPropagation(); held = true; moved = false; x0 = e.clientX; t0 = pin.t; try { b.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } });
-      b.addEventListener('pointermove', function (e) { if (!held || (!moved && Math.abs(e.clientX - x0) < 5)) return; var t = clamp(Math.round((t0 + (e.clientX - x0) / strip.getBoundingClientRect().width * BEATS) * 4) / 4, 0, BEATS - 0.25); if (t !== pin.t) { pin.t = t; moved = true; b.style.left = (t / BEATS * 100) + '%'; } });
+      b.addEventListener('pointermove', function (e) { if (!held || (!moved && Math.abs(e.clientX - x0) < 5)) return; var t = clamp(Math.round((t0 + (e.clientX - x0) / strip.getBoundingClientRect().width * BEATS) * 4) / 4, 0, BEATS - 0.25); if (t !== pin.t) { if (pin.e > pin.t) pin.e = Math.min(BEATS, pin.e + t - pin.t); pin.t = t; moved = true; b.style.left = (t / BEATS * 100) + '%'; } });
       b.addEventListener('pointerup', function () {
         if (!held) return; held = false;
         L.fxpins.sort(function (a, c) { return a.t - c.t; });
@@ -1438,6 +1455,7 @@
       });
       strip.append(b);
     });
+    L.fxpins.forEach(function (q, i) { pinGrip(strip, L.fxpins, i, 'hsl(' + hue + ',85%,62%)', function () { save(); buildTimeline(); }); });
     strip.addEventListener('pointerdown', function (e) { addFxPin(l, tAt(e)); });
     return strip;
   }
@@ -1454,7 +1472,7 @@
         ed ? null : btn('Delete pin', function () { L.fxpins.splice(i, 1); FXP.pin = null; save(); buildTimeline(); }, 'mini'),
         ed ? null : btn('Close', function () { FXP.pin = null; buildTimeline(); }, 'mini')),
       note(ed ? 'Editing this pin: the Effects tab now shows its effects, and every change goes into the pin. Press Done to keep them (Cancel to discard); the layer then gets its own effects back.'
-        : 'From bar ' + (Math.floor(pin.t / 4) + 1) + '.' + (Math.floor(pin.t % 4) + 1) + ', while the timeline plays, layer ' + (l + 1) + ' uses: ' + fxSummary(pin.fx) + '. Before the first pin it uses its own effects. Drag the pin to move it; double-tap it to edit.'));
+        : 'From bar ' + (Math.floor(pin.t / 4) + 1) + '.' + (Math.floor(pin.t % 4) + 1) + (pin.e > pin.t ? ' to bar ' + barPos(pin.e / 4) : '') + ', while the timeline plays, layer ' + (l + 1) + ' uses: ' + fxSummary(pin.fx) + '. ' + (pin.e > pin.t ? 'After that, and before' : 'Before') + ' the first pin it uses its own effects. Drag the grip at the pin\'s end to change how long it lasts. Drag the pin to move it; double-tap it to edit.'));
   }
   function addPin(l, t, after) {
     var L = S.layers[l];
@@ -1472,7 +1490,7 @@
       b.style.left = (pin.t / BEATS * 100) + '%'; b.style.setProperty('--pc', 'hsl(' + hue + ',85%,62%)');
       var moved = false, held = false, x0 = 0, t0 = 0;
       b.addEventListener('pointerdown', function (e) { e.stopPropagation(); held = true; moved = false; x0 = e.clientX; t0 = pin.t; try { b.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } });
-      b.addEventListener('pointermove', function (e) { if (!held || (!moved && Math.abs(e.clientX - x0) < 5)) return; var t = clamp(Math.round((t0 + (e.clientX - x0) / strip.getBoundingClientRect().width * BEATS) * 4) / 4, 0, BEATS - 0.25); if (t !== pin.t) { pin.t = t; moved = true; b.style.left = (t / BEATS * 100) + '%'; } });
+      b.addEventListener('pointermove', function (e) { if (!held || (!moved && Math.abs(e.clientX - x0) < 5)) return; var t = clamp(Math.round((t0 + (e.clientX - x0) / strip.getBoundingClientRect().width * BEATS) * 4) / 4, 0, BEATS - 0.25); if (t !== pin.t) { if (pin.e > pin.t) pin.e = Math.min(BEATS, pin.e + t - pin.t); pin.t = t; moved = true; b.style.left = (t / BEATS * 100) + '%'; } });
       b.addEventListener('pointerup', function () {
         if (!held) return; held = false;
         L.pins.sort(function (a, c) { return a.t - c.t; });
@@ -1483,6 +1501,7 @@
       });
       strip.append(b);
     });
+    L.pins.forEach(function (q, i) { pinGrip(strip, L.pins, i, 'hsl(' + hue + ',85%,62%)', function () { resetPins(); save(); after(); }); });
     strip.addEventListener('pointerdown', function (e) { addPin(l, tAt(e), after); });
     return strip;
   }
@@ -1494,7 +1513,23 @@
     while ((m = re.exec(code)) && out.length < 16) out.push({ name: m[1], min: 0, max: 1, def: 0.5 });
     return out;
   }
-  function activePin(l) { var act = null; S.layers[l].pins.forEach(function (q) { if (q.t <= TL.beat && (!act || q.t >= act.t)) act = q; }); return act; }
+  function activePin(l) { var act = null; S.layers[l].pins.forEach(function (q) { if (q.t <= TL.beat && (!act || q.t >= act.t)) act = q; }); return act && act.e > act.t && TL.beat >= act.e ? null : act; }
+  /* how far a pin reaches: to its own end if it has one, else to the next pin (or the end of the timeline). A grip at the
+     end can be dragged to make the pin shorter; dragged all the way to the next pin, the pin lasts until that pin again. */
+  function pinEnd(list, i) { var q = list[i], nx = list[i + 1], open = nx ? nx.t : BEATS; return q.e > q.t ? Math.min(q.e, open) : open; }
+  function pinGrip(strip, list, i, col, done) {
+    var q = list[i], sp = h('div', { class: 'pspan' + (q.e > q.t ? ' set' : '') }), gr = h('button', { type: 'button', class: 'pgrip', 'aria-label': 'Drag to change where this pin ends' }), held = false;
+    var place = function (end) { sp.style.left = (q.t / BEATS * 100) + '%'; sp.style.width = ((end - q.t) / BEATS * 100) + '%'; gr.style.left = 'min(' + (end / BEATS * 100) + '%, calc(100% - 12px))'; };
+    place(pinEnd(list, i)); sp.style.setProperty('--pc', col); gr.style.setProperty('--pc', col);
+    gr.addEventListener('pointerdown', function (e) { e.stopPropagation(); e.preventDefault(); held = true; try { gr.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } });
+    gr.addEventListener('pointermove', function (e) {
+      if (!held) return; var r = strip.getBoundingClientRect(), g = S.ui.tlSnap > 0 ? S.ui.tlSnap : 0.25, nx = list[i + 1], max = nx ? nx.t : BEATS;
+      var t = clamp(Math.round((e.clientX - r.left) / r.width * BEATS / g) * g, q.t + g, max);
+      q.e = t >= max - 1e-9 ? -1 : t; sp.className = 'pspan' + (q.e > q.t ? ' set' : ''); place(t);
+    });
+    ['pointerup', 'pointercancel'].forEach(function (n) { gr.addEventListener(n, function () { if (held) { held = false; done(); } }); });
+    strip.insertBefore(sp, strip.firstChild); strip.append(gr);
+  }
   /* while the timeline is stopped, the selected pin is previewed on its layer so its sliders can be tuned by eye */
   var pinPrev = { l: -1, key: '' };
   function pinPreview(l, pin) {
@@ -1535,8 +1570,8 @@
     ['Envelope', ['Each layer has Attack, Decay, Sustain and Release in the Layer tab. They shape the layer every time a note starts.', 'Attack is the time to rise to full level. Decay is the time to fall to the Sustain level. Sustain is the level held while the note lasts. Release is the time to fade after the note ends.', 'Piano-roll notes trigger the envelope of their own layer. The keyboard (on-screen keys, a hardware keyboard or MIDI notes) triggers the envelope of every layer that has no notes of its own when Global > Sound only while a key is held is on. With that switch off, a layer without notes sounds all the time and rests at its Sustain level; a key press still restarts the attack.', 'All four envelope controls can be automated in the timeline and mapped to MIDI.']],
     ['Layers on and off', ['Every layer has an On switch beside Mute and Solo, on its scope tile and in the Layer tab. Off stops the layer completely: no sound, no trace and no script work. Any combination of the four layers can be on.', 'Mute is different: a muted layer keeps drawing on its own scope but is left out of the sound. On can be automated in the timeline.', 'The Init preset starts with only layer 1 on.']],
     ['Effects', ['Each layer has eight slots. Choose an effect per slot and switch it on or off. Loading the same effect twice uses the later slot, except Spin, which adds up.', 'Auto speed: every effect has an Auto speed slider, which starts at Off. Turn it up and the effect moves by itself: its main settings travel smoothly from zero to the values you set and back again, faster as Auto speed rises. The values you set are the furthest the effect goes.', 'Stretch pulls the object apart along X, Y or Z. The middle gives way first and the ends follow, so a spiral ball opens at its waist before its poles move. Amount is how far the pull has gone, Elasticity is how much the middle leads the ends (0% stretches evenly), and Length is how long the object gets when fully stretched. Turn up Auto speed to make it pull apart and spring back by itself.', 'Four more effects: Ball wraps the flat picture over a dome, like a fisheye lens with a set radius. Grid draws the picture in every cell of a grid, from 2 x 2 to 5 x 5. Flower swells and pinches the outline in petals round the centre, and can turn. Shear leans the picture sideways or upward.', 'Jump makes the object leap between two places. It shows at its own position, vanishes, shows at the second position, vanishes, and repeats. Distance sets how far the second place is, and Axis chooses X, Y or Z. Visible for and Hidden for are locked to the tempo: 1/32, 1/16, 1/8, 1/4 or 1/2 of a bar, 1 bar, or 2, 4, 8, 16 or 32 bars. Set Hidden for to No gap to jump without disappearing.']],
-    ['Effects pins', ['An effects pin switches a layer to a different set of effects at an exact moment, as a script pin switches its script. Press + Effects pin on a layer in the timeline (or tap its Effects row). The Effects tab opens with the pin\'s effects: set up all eight slots as you like and press Done. The layer then gets its own effects back, and the pin keeps what you set.', 'While the timeline plays, from each pin onward the layer uses that pin\'s effects; before the first pin it uses its own. Drag a pin to move it, tap it to see what it holds, double-tap it to edit it. Use the layer\'s effects now copies the layer\'s current effects into the pin.', 'An effect setting that also has its own automation lane follows the lane, not the pins.']],
-    ['Timeline drawing tools', ['The tools sit on the right, just above the bar numbers. Pen: drag to draw freely. Points: tap a lane to add a point, drag a point to move it, double-tap a point to delete it; the selected point\'s curve to the next one (Ease, Linear, Hold or Curve) is chosen in the bar at the top. Curve: as Points, but each new point is a curve with two handles (shown when the point is selected): drag them to bend the curve exactly. Line: drag from where a straight line starts to where it ends. Square, Ramp and Triangle: drag across bars to draw that pattern, one step per Snap length, between the height where you started and the height where you let go. Erase: drag across points to remove them.', 'Snap places everything on 1 bar, 1/2, 1/4, 1/8, 1/16 or 1/32 bar steps (Off still uses 1/64 bar).', 'Full screen (top right of the timeline) adds Track height, to make every lane taller for precise editing, and Shape, which shows the scope through the timeline while you edit; Cover sets how much the timeline covers it.']],
+    ['Effects pins', ['An effects pin switches a layer to a different set of effects at an exact moment, as a script pin switches its script. Press + Effects pin on a layer in the timeline (or tap its Effects row). The Effects tab opens with the pin\'s effects: set up all eight slots as you like and press Done. The layer then gets its own effects back, and the pin keeps what you set.', 'While the timeline plays, from each pin onward the layer uses that pin\'s effects; before the first pin it uses its own. Drag a pin to move it, tap it to see what it holds, double-tap it to edit it. Use the layer\'s effects now copies the layer\'s current effects into the pin.', 'An effect setting that also has its own automation lane follows the lane, not the pins.', 'Pin lengths: every script pin and effects pin shows how far it reaches, with a grip at its end. Drag the grip to make the pin shorter: after its end the layer goes back to its own script or effects until the next pin. Drag it all the way to the next pin to make it last until that pin again. Moving a pin keeps its length.']],
+    ['Timeline drawing tools', ['The tools sit on the right, just above the bar numbers. Pen: drag to draw freely. Points: tap a lane to add a point, drag a point to move it, double-tap a point to delete it; the selected point\'s curve to the next one (Ease, Linear, Hold or Curve) is chosen in the bar at the top. Curve: as Points, but each new point is a curve with two handles (shown when the point is selected): drag them to bend the curve exactly. Line: drag from where a straight line starts to where it ends. Square, Ramp and Triangle: drag across bars to draw that pattern, one step per Snap length, between the height where you started and the height where you let go. Erase: drag across points to remove them.', 'Snap places everything on 1 bar, 1/2, 1/4, 1/8, 1/16 or 1/32 bar steps (Off still uses 1/64 bar).', 'Loops: drag across the bar numbers. Next to the Loop button, choose Loop in bars, 1/2 bars or 1/4 bars to set the loop in those steps, for loops as short as a quarter of a bar.', 'Full screen (top right of the timeline) adds Track height, to make every lane taller for precise editing, and Shape, which shows the scope through the timeline while you edit; Cover sets how much the timeline covers it.']],
     ['Automation', ['Long-press or right-click any control to add a timeline lane, learn a MIDI knob, type a value or reset.', 'Tempo lane: press + Tempo lane in the timeline to draw the tempo over time. Playback, notes, pins, tempo-synced effects and scripts all speed up and slow down with it. This is for use on its own; inside a host such as AUM or GarageBand the host sets the tempo.', 'In the timeline, Draw lets you drag across a lane to draw its curve. Edit lets you tap to add keyframes, drag them, and choose Ease, Linear or Hold.', 'Each layer has its own colour block. Effect lanes take the colour of their effect. Full screen opens the whole timeline; use + Add lane on any layer.']],
     ['Piano roll', ['Every layer has its own piano roll: open it from the layer\'s colour block in the timeline or from the Layer tab. Double-tap a note to delete it. Draw adds notes on the grid and drags them longer. Select moves notes and resizes them from their right edge. Erase removes them. Scroll lets you pan on a touch screen.', 'Notes play when the timeline plays. A layer with notes sounds only during them and follows their pitch (with Keytrack on). Each layer plays one note at a time.']],
     ['Script pins', ["A script pin changes what a layer does at an exact moment. From the pin onward the layer runs the pinned script, until the next pin on that layer. For example: Typewriter at bar 1, Trail blur at bar 5, Disintegrate and reform at bar 9. Each layer has its own row of pins.", "Add a pin: press + Script pin on a layer's colour block in the timeline, or tap an empty spot on the pin strip (the Scripts row in the timeline, or the strip above the notes in the piano roll). Then choose a script from the list. You can also choose to switch the script off from that point.", "Move a pin: drag it along the strip. It snaps to the grid.", "Swap a pin's script: double-tap the pin, or select it and press Change script. Swapping resets that pin's sliders to the new script's starting values.", "Delete a pin: select it and press Delete pin.", "Pin sliders: tap a pin once to select it. A panel opens at the bottom with the sliders that script declares. Every pin keeps its own slider settings, so the same script pinned twice can look different each time. Slider defaults puts them back to the script's starting values. Done closes the panel.", "Preview: while the timeline is stopped, the selected pin runs on its layer so you can tune it by eye. Press Done to return the layer to its own script. While the timeline is playing, slider changes are heard and seen straight away if that pin is the one playing.", "Before the first pin, the layer runs its own script from the code window. The sliders in the code window and Mod tab belong to that script only and do not change pinned scripts.", "Pins follow the section looper, and are saved with the preset together with their slider settings. Clear layer removes a layer's pins.", "Good to know: the switch between pins is instant, with no crossfade. Pin sliders hold one value per pin and cannot be automated with timeline lanes. Pins are placed on the grid, in the same way as notes."]],
