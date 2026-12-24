@@ -142,7 +142,7 @@ body.hide #app { display: none; }
 #bot.full #keys { display: none; }
 #bot.full #timeline { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #bot.full .tl-body { flex: 1; max-height: none; }
-#bot.full .lane { height: 104px; }
+#bot.full .lane { height: var(--lh, 104px); }
 #bot.full .tl-sec { min-height: 44px; }
 
 #menu { position: fixed; z-index: 6; width: 260px; background: var(--line-soft); border: 1px solid var(--acc); border-radius: 6px; box-shadow: 0 12px 32px rgba(0, 0, 0, .6); overflow: hidden; }
@@ -327,6 +327,25 @@ html[data-theme="synthwave"] { --bg: #0D0812; --panel-rgb: 23, 14, 30; --line: #
 /* the ? beside a section title, and the guide entry it opens */
 .sec .help { margin-left: auto; min-width: 28px; min-height: 26px; padding: 0 8px; border-radius: 13px; }
 .man-sub.flash { outline: 2px solid var(--acc); outline-offset: 4px; transition: outline-color 1.5s; }
+
+/* timeline tools: on the right, just above the bar numbers */
+.tl-tools { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 10px; border-top: 1px solid var(--line-soft); }
+.tl-toolset button { min-width: 0; padding: 0 9px; }
+.tl-tools select { min-height: 32px; }
+.tl-opt { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
+.tl-opt input { width: 120px; }
+.lane .tr.t-point, .lane .tr.t-curve { cursor: copy; }
+.lane .tr.t-line, .lane .tr.t-square, .lane .tr.t-ramp, .lane .tr.t-tri { cursor: crosshair; }
+.lane .tr.t-erase { cursor: not-allowed; }
+.lane .tr .hl { fill: none; stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; opacity: .8; }
+.key.cv::after { border-radius: 3px; transform: rotate(45deg); }
+.hdl { position: absolute; width: 32px; height: 32px; min-height: 0; margin: -16px 0 0 -16px; padding: 0; border: 0; background: none; touch-action: none; cursor: grab; z-index: 1; }
+.hdl::after { content: ''; position: absolute; left: 11px; top: 11px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 5px; background: var(--bg); border: 2px solid var(--kc, var(--acc)); }
+/* full screen with the shape showing through */
+#bot.full.see { background: color-mix(in srgb, var(--bg) var(--veil, 55%), transparent); }
+#bot.full.see .lane .ll, #bot.full.see .tl-head, #bot.full.see .tl-tools { background: color-mix(in srgb, var(--bg) calc(var(--veil, 55%) + 20%), transparent); }
+#app:has(#bot.full.see) > :not(#bot) { visibility: hidden; }
+body:has(#bot.full.see) #tiles { visibility: hidden; }
 </style>
 </head>
 <body>
@@ -7329,6 +7348,9 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
 
   /* ---------- state ---------- */
   var SCRIPT0 = '// Live code: return one point of the shape for t = 0 .. TAU\nslider petals(1, 8, 3);\nslider wobble(0, 1, 0.3);\n\nvec2 point(float t) {\n  float r = 0.6 + wobble * 0.2 * sin(time);\n  return vec2(r * cos(petals * t),\n              r * sin(2 * t));\n}\n';
+  /* timeline tools and snap (in beats; 0 is off, which still places points on a 1/64 bar grid) */
+  var TL_TOOLS = ['pen', 'point', 'curve', 'line', 'square', 'ramp', 'tri', 'erase'];
+  var TL_SNAPS = [[4, '1 bar'], [2, '1/2 bar'], [1, '1/4 bar'], [0.5, '1/8 bar'], [0.25, '1/16 bar'], [0.125, '1/32 bar'], [0, 'Off']];
   function defaults() {
     var p = {}, a;
     for (a in PARAMS) p[a] = PARAMS[a].def;
@@ -7336,7 +7358,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     return {
       v: 2, params: p, custom: {}, lanes: [], midi: {}, user: [], chain: { loop: true, withPlay: false, steps: [] }, preset: '', loop: { on: false, a: 0, b: 4 }, bars: 16, lfos: modList(), sel: 0, view: 'quad', tab: 'layer', rate: 48000,
       layers: [{ shape: 'Lissajous 3:2' }, { shape: 'Rose' }, { shape: 'Cube' }, { shape: 'Spiral' }].map(function (L) { L.script = SCRIPT0; L.sliders = []; L.mod = false; L.notes = []; L.pins = []; L.stack = []; L.stackMode = 'par'; L.stackBeats = 4; L.adds = []; L.grid = ['', '', '', '', '', '', '', '']; L.text = { str: 'VEKTUR SONIC', font: 'Vector', depth: 0 }; return L; }),
-      ui: { theme: 'phosphor', code: false, controls: true, timeline: true, keys: false, fs: false, hide: false, opacity: 60, link: true, monitor: true, tlFull: false, draw: true, tlZoom: 1, saver: false, awake: false }
+      ui: { theme: 'phosphor', code: false, controls: true, timeline: true, keys: false, fs: false, hide: false, opacity: 60, link: true, monitor: true, tlFull: false, draw: true, tlZoom: 1, saver: false, awake: false, tlTool: 'pen', tlSnap: 0.5, tlLaneH: 104, tlShape: false, tlVeil: 55 }
     };
   }
   function cleanVals(v) { var o = {}, k; if (v && typeof v === 'object') for (k in v) if (typeof v[k] === 'number' && isFinite(v[k])) o[k] = v[k]; return o; }
@@ -7387,6 +7409,9 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     if (typeof o.sel === 'number') d.sel = clamp(o.sel | 0, 0, 3);
     if ([44100, 48000, 96000, 192000].indexOf(o.rate) >= 0) d.rate = o.rate;
     d.ui.hide = false; d.ui.tlFull = false;
+    if (TL_TOOLS.indexOf(d.ui.tlTool) < 0) d.ui.tlTool = d.ui.draw ? 'pen' : 'point';
+    if (TL_SNAPS.map(function (x) { return x[0]; }).indexOf(d.ui.tlSnap) < 0) d.ui.tlSnap = 0.5;
+    d.ui.tlLaneH = clamp(d.ui.tlLaneH, 56, 360); d.ui.tlVeil = clamp(d.ui.tlVeil, 0, 95);
     return d;
   }
   try { var saved = localStorage.getItem(KEY); if (saved) S = applyState(JSON.parse(saved)); } catch (e) { /* storage unavailable: run with defaults */ }
@@ -7591,7 +7616,16 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     if (!started) return;
     var CV = { ease: 0, linear: 1, hold: 2 };
     send({ t: 'song', bars: S.bars, loopOn: S.loop.on, loopA: S.loop.a, loopB: S.loop.b,
-      lanes: S.lanes.map(function (ln) { var p = PARAMS[ln.a], k = []; ln.keys.slice().sort(function (x, y) { return x.t - y.t; }).forEach(function (q) { k.push(q.t, q.v, CV[q.c] || 0); }); return { a: ln.a, i: p.bool ? 2 : p.disc ? 1 : 0, keys: k }; }),
+      lanes: S.lanes.map(function (ln) {
+        /* a curve is sent to the engine as short straight steps (8 per beat, at least 12 per curve) */
+        var p = PARAMS[ln.a], k = [], ks = ln.keys.slice().sort(function (x, y) { return x.t - y.t; });
+        ks.forEach(function (q, i) {
+          var nx = ks[i + 1];
+          if (q.c === 'curve' && nx && nx.t > q.t) { var m = Math.max(12, Math.ceil((nx.t - q.t) * 8)); for (var j = 0; j < m; j++) { var f = j / m; k.push(q.t + (nx.t - q.t) * f, j ? curveVal(ln.a, q, nx, f) : q.v, 1); } }
+          else k.push(q.t, q.v, CV[q.c] || 0);
+        });
+        return { a: ln.a, i: p.bool ? 2 : p.disc ? 1 : 0, keys: k };
+      }),
       notes: S.layers.map(function (L) { var k = []; L.notes.forEach(function (n) { k.push(n.t, n.d, n.n); }); return k; }) });
     for (var l = 0; l < NL; l++) {
       var sig = JSON.stringify(S.layers[l].pins);
@@ -7925,9 +7959,22 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     if (b <= k[0].t) return k[0].v;
     for (var i = 0; i < k.length - 1; i++) {
       var p = k[i], n = k[i + 1];
-      if (b < n.t) { if (p.c === 'hold') return p.v; var f = (b - p.t) / ((n.t - p.t) || 1); if (p.c === 'ease') f = f * f * (3 - 2 * f); return p.v + (n.v - p.v) * f; }
+      if (b < n.t) { if (p.c === 'hold') return p.v; var f = (b - p.t) / ((n.t - p.t) || 1); if (p.c === 'curve') return curveVal(ln.a, p, n, f); if (p.c === 'ease') f = f * f * (3 - 2 * f); return p.v + (n.v - p.v) * f; }
     }
     return k[k.length - 1].v;
+  }
+  /* Curve points: a cubic Bezier from this point to the next. Its two handles are k.h = [x1, d1, x2, d2]: x is the
+     handle's place in time (0 to 1 across the segment), d its height above its own point (in 0-1 parameter units), so
+     moving a point carries its handles with it. */
+  var CURVE0 = [0.4, 0, 0.6, 0];
+  function curveH(k) { var q = k.h; return Array.isArray(q) && q.length === 4 && q.every(function (x) { return isFinite(+x); }) ? q : CURVE0; }
+  function curveVal(a, k0, k1, f) {
+    var P = PARAMS[a], y0 = clamp(toNorm(P, k0.v), 0, 1), y3 = clamp(toNorm(P, k1.v), 0, 1), q = curveH(k0);
+    var x1 = clamp(+q[0], 0, 1), x2 = clamp(+q[2], 0, 1), y1 = y0 + +q[1], y2 = y3 + +q[3], lo = 0, hi = 1, s = f;
+    /* the curve's time runs one way (handles stay inside the segment), so find s where it reaches f by halving */
+    for (var it = 0; it < 24; it++) { var u = 1 - s, x = 3 * u * u * s * x1 + 3 * u * s * s * x2 + s * s * s; if (x < f) lo = s; else hi = s; s = (lo + hi) / 2; }
+    var w = 1 - s, y = w * w * w * y0 + 3 * w * w * s * y1 + 3 * w * s * s * y2 + s * s * s * y3;
+    return fromNorm(P, clamp(y, 0, 1));
   }
   /* timeline length is per preset: 16, 32, 64, 96 or 128 bars */
   function syncBars() { BARS = S.bars || 16; BEATS = BARS * 4; }
@@ -8410,7 +8457,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       var keys = ln ? ln.keys.length : 0;
       rc(info,
         h('span', { class: 'mono grow', text: sel ? 'Bar ' + (Math.floor(sel.t / 4) + 1) + '.' + (Math.floor(sel.t % 4) + 1) + (sel.t % 1 ? '+' + (sel.t % 1).toFixed(2) : '') + ' · ' + fmt(p, sel.v) : keys + ' keyframe' + (keys === 1 ? '' : 's') }),
-        sel ? h('div', { class: 'seg', role: 'group', 'aria-label': 'Curve after this keyframe' }, [['ease', 'Ease'], ['linear', 'Linear'], ['hold', 'Hold']].map(function (c) { return btn(c[1], function () { sel.c = c[0]; changed(); }, 'mini', sel.c === c[0]); })) : null,
+        sel ? h('div', { class: 'seg', role: 'group', 'aria-label': 'Curve after this keyframe' }, [['ease', 'Ease'], ['linear', 'Linear'], ['hold', 'Hold'], ['curve', 'Curve']].map(function (c) { return btn(c[1], function () { sel.c = c[0]; if (c[0] === 'curve' && !sel.h) sel.h = CURVE0.slice(); changed(); }, 'mini', sel.c === c[0]); })) : null,
         sel ? btn('Delete key', function () { remove(sel); }, 'mini') : null);
     }
     function changed() { var ln = lane(); if (ln) ln.keys.sort(function (x, y) { return x.t - y.t; }); save(); draw(); }
@@ -9066,10 +9113,19 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     else if (l === undefined) name = p.name;
     return { name: name, col: 'hsl(' + hue + ',85%,62%)', fill: 'hsla(' + hue + ',85%,60%,0.2)' };
   }
+  /* the lane's line, segment by segment: straight lines exact, holds as steps, ease and curves finely sampled */
   function lanePath(ln, p) {
-    var d = '';
-    for (var i = 0, n = BEATS * 4; i <= n; i++) d += (i ? 'L' : 'M') + i + ' ' + (100 - clamp(toNorm(p, laneValue(ln, i / 4)), 0, 1) * 100).toFixed(1);
-    return d;
+    var k = ln.keys.slice().sort(function (a, b) { return a.t - b.t; }), W = BEATS * 4;
+    var Y = function (v) { return (100 - clamp(toNorm(p, v), 0, 1) * 100).toFixed(2); }, X = function (t) { return (t * 4).toFixed(3); };
+    if (!k.length) return 'M0 50L' + W + ' 50';
+    var d = 'M0 ' + Y(k[0].v) + 'L' + X(k[0].t) + ' ' + Y(k[0].v), tmp = { a: ln.a, keys: k };
+    for (var i = 0; i < k.length - 1; i++) {
+      var a = k[i], b = k[i + 1];
+      if (a.c === 'hold') d += 'L' + X(b.t) + ' ' + Y(a.v) + 'L' + X(b.t) + ' ' + Y(b.v);
+      else if (a.c === 'linear' || b.t - a.t < 1e-9) d += 'L' + X(b.t) + ' ' + Y(b.v);
+      else for (var j = 1; j <= 32; j++) { var t = a.t + (b.t - a.t) * j / 32; d += 'L' + X(t) + ' ' + Y(j === 32 ? b.v : laneValue(tmp, t - 1e-9)); }
+    }
+    return d + 'L' + W + ' ' + Y(k[k.length - 1].v);
   }
   function setKey(ln, t, v, c) {
     for (var i = 0; i < ln.keys.length; i++) if (Math.abs(ln.keys[i].t - t) < 1e-6) { ln.keys[i].v = v; return ln.keys[i]; }
@@ -9085,41 +9141,141 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     if (S.layers[l].shape === 'Audio input') out.push([b + 19, 'Input gain']);
     return all ? out : out.filter(function (o) { return laneOf(o[0]) < 0; });
   }
+  /* one automation lane. Tools (S.ui.tlTool):
+     pen     drag to draw freely
+     point   tap to add a point, drag a point to move it, double-tap a point to delete it
+     curve   as point, but new points are curves: the selected one shows two handles to bend its segment
+     line    drag from one place to another for a straight line between them
+     square, ramp, tri   drag across bars to draw that pattern: one step per Snap length, between the heights where the
+             drag began and ended
+     erase   drag across points to remove them
+     All of them land on the Snap grid. */
   function laneRow(lane, li) {
-    var p = PARAMS[lane.a], info = laneInfo(lane.a), draw = S.ui.draw, tr = h('div', { class: 'tr' + (draw ? ' draw' : '') });
+    var p = PARAMS[lane.a], info = laneInfo(lane.a), tool = S.ui.tlTool, tr = h('div', { class: 'tr t-' + tool + (tool === 'pen' ? ' draw' : '') });
     tr.style.background = info.fill.replace('0.2)', '0.07)');
-    tr.innerHTML = '<svg viewBox="0 0 ' + BEATS * 4 + ' 100" preserveAspectRatio="none" aria-hidden="true"><path class="ar"/><path class="ln"/></svg>';
-    var lnEl = tr.querySelector('.ln'), arEl = tr.querySelector('.ar');
-    lnEl.style.stroke = info.col; arEl.style.fill = info.fill;
+    tr.innerHTML = '<svg viewBox="0 0 ' + BEATS * 4 + ' 100" preserveAspectRatio="none" aria-hidden="true"><path class="ar"/><path class="hl"/><path class="ln"/><path class="pv"/></svg>';
+    var lnEl = tr.querySelector('.ln'), arEl = tr.querySelector('.ar'), hlEl = tr.querySelector('.hl');
+    lnEl.style.stroke = info.col; arEl.style.fill = info.fill; hlEl.style.stroke = info.col;
+    var g = S.ui.tlSnap > 0 ? S.ui.tlSnap : 0.0625;
+    var snapT = function (b) { return clamp(Math.round(b / g) * g, 0, BEATS); };
+    var at = function (e) { var rc = tr.getBoundingClientRect(), n = clamp(1 - (e.clientY - rc.top) / rc.height, 0, 1); return { t: snapT((e.clientX - rc.left) / rc.width * BEATS), v: fromNorm(p, n), n: n }; };
+    var sorted = function () { lane.keys.sort(function (a, b) { return a.t - b.t; }); };
     var redraw = function () { var d = lanePath(lane, p); lnEl.setAttribute('d', d); arEl.setAttribute('d', d + 'L' + BEATS * 4 + ' 100L0 100Z'); };
-    var at = function (e) { var rc = tr.getBoundingClientRect(); return { t: clamp(Math.round((e.clientX - rc.left) / rc.width * BEATS * 4) / 4, 0, BEATS - 0.25), v: fromNorm(p, 1 - (e.clientY - rc.top) / rc.height) }; };
+    var done = function () { sorted(); save(); buildTimeline(); };
     redraw();
-    if (draw) {
+    if (tool === 'pen') {
       var last = null, down = false;
       var paint = function (e) {
         var q = at(e), i;
-        if (last && Math.abs(q.t - last.t) > 0.25) { var n = Math.round(Math.abs(q.t - last.t) * 4), dir = q.t > last.t ? 0.25 : -0.25; for (i = 1; i < n; i++) setKey(lane, last.t + dir * i, last.v + (q.v - last.v) * i / n, 'linear'); }
+        if (last && Math.abs(q.t - last.t) > g) { var n = Math.round(Math.abs(q.t - last.t) / g), dir = q.t > last.t ? g : -g; for (i = 1; i < n; i++) setKey(lane, last.t + dir * i, last.v + (q.v - last.v) * i / n, 'linear'); }
         setKey(lane, q.t, q.v, 'linear'); last = q; redraw();
         if (!TL.playing) setParam(lane.a, q.v, true);
       };
       tr.addEventListener('pointerdown', function (e) { down = true; last = null; try { tr.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } paint(e); });
       tr.addEventListener('pointermove', function (e) { if (down) paint(e); });
       ['pointerup', 'pointercancel'].forEach(function (n) { tr.addEventListener(n, function () { if (down) { down = false; save(); } }); });
-    } else {
+    } else if (tool === 'point' || tool === 'curve') {
       lane.keys.forEach(function (k, ki) {
-        var kb = h('button', { type: 'button', class: 'key' + (li === TL.lane && ki === TL.key ? ' sel' : ''), 'aria-label': 'Keyframe at beat ' + (k.t + 1) });
+        var kb = h('button', { type: 'button', class: 'key' + (li === TL.lane && ki === TL.key ? ' sel' : '') + (k.c === 'curve' ? ' cv' : ''), 'aria-label': 'Point at bar ' + (Math.floor(k.t / 4) + 1) + '.' + (Math.floor(k.t % 4) + 1) + '. Double-tap to delete.' });
         var place = function () { kb.style.left = (k.t / BEATS * 100) + '%'; kb.style.top = ((1 - clamp(toNorm(p, k.v), 0, 1)) * 100) + '%'; };
         var moved = false, held = false;
         place(); kb.style.setProperty('--kc', info.col);
-        kb.addEventListener('pointerdown', function (e) { e.stopPropagation(); held = true; moved = false; try { kb.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } });
-        kb.addEventListener('pointermove', function (e) { if (!held) return; var q = at(e); if (q.t !== k.t || q.v !== k.v) { k.t = q.t; k.v = q.v; moved = true; place(); redraw(); } });
-        kb.addEventListener('pointerup', function () { held = false; lane.keys.sort(function (a, b) { return a.t - b.t; }); TL.lane = li; TL.key = lane.keys.indexOf(k); if (moved) save(); buildTimeline(); });
+        kb.addEventListener('pointerdown', function (e) {
+          e.stopPropagation(); e.preventDefault();
+          var now = Date.now();
+          if (TL.tapKey === k && now - TL.tapAt < 400) { lane.keys.splice(lane.keys.indexOf(k), 1); TL.key = -1; TL.tapKey = null; done(); return; }
+          TL.tapKey = k; TL.tapAt = now; held = true; moved = false; try { kb.setPointerCapture(e.pointerId); } catch (x) { /* fine */ }
+        });
+        kb.addEventListener('pointermove', function (e) { if (!held) return; var q = at(e); if (q.t !== k.t || q.v !== k.v) { k.t = q.t; k.v = q.v; moved = true; place(); redraw(); if (!TL.playing) setParam(lane.a, k.v, true); } });
+        kb.addEventListener('pointerup', function () { if (!held) return; held = false; sorted(); TL.lane = li; TL.key = lane.keys.indexOf(k); if (moved) save(); buildTimeline(); });
         tr.append(kb);
       });
-      tr.addEventListener('pointerdown', function (e) { var q = at(e), k = setKey(lane, q.t, q.v, 'ease'); TL.lane = li; TL.key = lane.keys.indexOf(k); save(); buildTimeline(); });
+      /* handles of the selected curve point */
+      var sk = li === TL.lane ? lane.keys[TL.key] : null, nk = sk ? lane.keys[TL.key + 1] : null;
+      if (sk && sk.c === 'curve' && nk) {
+        var hq = curveH(sk).slice(); sk.h = hq;
+        var n0 = clamp(toNorm(p, sk.v), 0, 1), n3 = clamp(toNorm(p, nk.v), 0, 1), dt = nk.t - sk.t;
+        var hp = function (j) { return { t: sk.t + dt * hq[j * 2], n: (j ? n3 : n0) + hq[j * 2 + 1] }; };
+        var lines = function () { var a = hp(0), b = hp(1); hlEl.setAttribute('d', 'M' + sk.t * 4 + ' ' + (100 - n0 * 100) + 'L' + a.t * 4 + ' ' + (100 - a.n * 100) + 'M' + nk.t * 4 + ' ' + (100 - n3 * 100) + 'L' + b.t * 4 + ' ' + (100 - b.n * 100)); };
+        [0, 1].forEach(function (j) {
+          var hb = h('button', { type: 'button', class: 'hdl', 'aria-label': j ? 'Curve handle into the next point' : 'Curve handle out of this point' }), held2 = false;
+          var place2 = function () { var q = hp(j); hb.style.left = (q.t / BEATS * 100) + '%'; hb.style.top = ((1 - q.n) * 100) + '%'; };
+          place2(); hb.style.setProperty('--kc', info.col);
+          hb.addEventListener('pointerdown', function (e) { e.stopPropagation(); e.preventDefault(); held2 = true; try { hb.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } });
+          hb.addEventListener('pointermove', function (e) {
+            if (!held2) return; var rc = tr.getBoundingClientRect(), bt = (e.clientX - rc.left) / rc.width * BEATS, nn = 1 - (e.clientY - rc.top) / rc.height;
+            hq[j * 2] = clamp((bt - sk.t) / (dt || 1), 0, 1); hq[j * 2 + 1] = clamp(nn, -0.5, 1.5) - (j ? n3 : n0);
+            place2(); lines(); redraw();
+          });
+          hb.addEventListener('pointerup', function () { if (held2) { held2 = false; save(); } });
+          tr.append(hb);
+        });
+        lines();
+      }
+      tr.addEventListener('pointerdown', function (e) {
+        var q = at(e), k = setKey(lane, q.t, q.v, tool === 'curve' ? 'curve' : 'ease');
+        if (tool === 'curve' && !k.h) k.h = CURVE0.slice();
+        TL.lane = li; TL.key = lane.keys.indexOf(k); TL.tapKey = k; TL.tapAt = Date.now(); save(); buildTimeline();
+      });
+    } else {
+      /* line, patterns and erase: drag a range; the lane shows the result while you drag */
+      var snap = null, st = null;
+      var apply = function (a, b) {
+        var t0 = Math.min(a.t, b.t), t1 = Math.max(a.t, b.t), va = a.t <= b.t ? a.v : b.v, vb = a.t <= b.t ? b.v : a.v, orig = { a: lane.a, keys: snap };
+        if (tool !== 'erase' && tool !== 'line' && t1 - t0 < g) t1 = Math.min(BEATS, t0 + g);
+        var endV = laneValue(orig, t1 + 1e-9), keep = snap.filter(function (k) { return k.t < t0 - 1e-9 || k.t > t1 + 1e-9; }).map(function (k) { return Object.assign({}, k); });
+        if (tool === 'line') keep.push({ t: t0, v: va, c: 'linear' }, { t: t1, v: vb, c: 'linear' });
+        else if (tool !== 'erase') {
+          var pa = a.v, pb = b.v, eps = Math.min(g / 8, 0.0625);
+          for (var i = 0, ts = t0; ts < t1 - 1e-9; i++, ts += g) {
+            if (tool === 'square') keep.push({ t: ts, v: i % 2 ? pb : pa, c: 'hold' });
+            else if (tool === 'tri') keep.push({ t: ts, v: i % 2 ? pb : pa, c: 'linear' });
+            else { keep.push({ t: ts, v: pa, c: 'linear' }); keep.push({ t: Math.min(t1, ts + g) - eps, v: pb, c: 'hold' }); }
+          }
+          if (endV !== null) keep.push({ t: t1, v: tool === 'tri' && Math.round((t1 - t0) / g) % 2 ? pb : endV, c: 'linear' });
+        }
+        lane.keys = keep; sorted(); redraw();
+      };
+      tr.addEventListener('pointerdown', function (e) { snap = lane.keys.map(function (k) { return Object.assign({}, k); }); st = at(e); try { tr.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } apply(st, st); });
+      tr.addEventListener('pointermove', function (e) { if (st) apply(st, at(e)); });
+      ['pointerup', 'pointercancel'].forEach(function (n) { tr.addEventListener(n, function () { if (!st) return; st = null; TL.key = -1; done(); }); });
     }
     var nm = h('span', { text: info.name }); nm.style.color = info.col;
     return h('div', { class: 'lane' }, h('div', { class: 'll' }, nm, btn('×', function () { S.lanes.splice(li, 1); TL.lane = -1; TL.key = -1; save(); refreshAll(); }, 'mini x')), tr);
+  }
+  var TL_HINT = {
+    pen: 'Pen: drag across a lane to draw. Drag across the bar numbers to loop.',
+    point: 'Points: tap a lane to add a point, drag a point to move it, double-tap a point to delete it.',
+    curve: 'Curve: tap to add a curve point. The selected point shows two handles: drag them to bend the curve.',
+    line: 'Line: drag from where the line starts to where it ends.',
+    square: 'Square: drag across bars. It jumps between the start and end heights every Snap step.',
+    ramp: 'Ramp: drag across bars. Each Snap step ramps from the start height to the end height.',
+    tri: 'Triangle: drag across bars. It slopes up and down between the two heights every Snap step.',
+    erase: 'Erase: drag across points to remove them.' };
+  var TL_TOOLNAMES = [['pen', 'Pen'], ['point', 'Points'], ['curve', 'Curve'], ['line', 'Line'], ['square', 'Square'], ['ramp', 'Ramp'], ['tri', 'Triangle'], ['erase', 'Erase']];
+  /* the drawing tools, on the right just above the bar numbers; in full screen also track height and the shape behind */
+  function tlTools(full) {
+    var tools = h('div', { class: 'seg tl-toolset', role: 'group', 'aria-label': 'Drawing tool' }, TL_TOOLNAMES.map(function (t) {
+      var b = btn(t[1], function () { S.ui.tlTool = t[0]; S.ui.draw = t[0] === 'pen'; TL.key = -1; save(); buildTimeline(); }, 'mini tool-' + t[0], S.ui.tlTool === t[0]);
+      b.setAttribute('aria-pressed', S.ui.tlTool === t[0] ? 'true' : 'false'); return b;
+    }));
+    var sn = h('select', { id: 'tlSnap', 'aria-label': 'Snap' }, TL_SNAPS.map(function (x) { return h('option', { value: x[0], selected: S.ui.tlSnap === x[0], text: 'Snap ' + x[1] }); }));
+    sn.addEventListener('change', function () { S.ui.tlSnap = +sn.value; save(); buildTimeline(); });
+    var out = [tools, sn];
+    if (full) {
+      var hs = h('input', { type: 'range', min: 56, max: 360, step: 4, id: 'tlLaneH', value: S.ui.tlLaneH, 'aria-label': 'Track height' });
+      hs.addEventListener('input', function () { S.ui.tlLaneH = +hs.value; $('#bot').style.setProperty('--lh', hs.value + 'px'); });
+      hs.addEventListener('change', save);
+      out.push(h('label', { class: 'tl-opt' }, h('span', { text: 'Track height' }), hs),
+        btn('Shape', function () { S.ui.tlShape = !S.ui.tlShape; save(); buildTimeline(); }, 'mini', S.ui.tlShape));
+      if (S.ui.tlShape) {
+        var vs = h('input', { type: 'range', min: 0, max: 95, step: 1, id: 'tlVeil', value: S.ui.tlVeil, 'aria-label': 'How much the timeline covers the shape' });
+        vs.addEventListener('input', function () { S.ui.tlVeil = +vs.value; $('#bot').style.setProperty('--veil', vs.value + '%'); });
+        vs.addEventListener('change', save);
+        out.push(h('label', { class: 'tl-opt' }, h('span', { text: 'Cover' }), vs));
+      }
+    }
+    return h('div', { class: 'tl-tools' }, out);
   }
   function setBars(n) {
     S.bars = n; syncBars();
@@ -9165,16 +9321,16 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     var len = h('select', { id: 'tlLen', 'aria-label': 'Timeline length' }, [16, 32, 64, 96, 128].map(function (n) { return h('option', { value: n, selected: BARS === n, text: n + ' bars' }); }));
     len.addEventListener('change', function () { setBars(+len.value); });
     var zoomTo = function (z) { var bd = document.querySelector('#timeline .tl-body'), mid = bd ? (bd.scrollLeft + bd.clientWidth / 2) / (bd.scrollWidth || 1) : 0; S.ui.tlZoom = clamp(z, 1, 32); save(); buildTimeline(); bd = document.querySelector('#timeline .tl-body'); if (bd) bd.scrollLeft = mid * bd.scrollWidth - bd.clientWidth / 2; };
-    var full = S.ui.tlFull, draw = S.ui.draw, ln = S.lanes[TL.lane], key = !draw && ln && ln.keys[TL.key], ed;
+    var full = S.ui.tlFull, tool = S.ui.tlTool, draw = tool === 'pen', ln = S.lanes[TL.lane], key = (tool === 'point' || tool === 'curve') && ln && ln.keys[TL.key], ed;
     if (key) {
       var p = PARAMS[ln.a], r = h('input', { type: 'range', min: 0, max: 1000, id: 'kfv', value: Math.round(toNorm(p, key.v) * 1000), 'aria-label': 'Keyframe value' }), vv = h('span', { class: 'val', text: fmt(p, key.v) });
       r.addEventListener('input', function () { key.v = fromNorm(p, r.value / 1000); vv.textContent = fmt(p, key.v); if (!TL.playing) setParam(ln.a, key.v, true); save(); });
       r.addEventListener('change', buildTimeline);
-      var cs = h('select', { id: 'kfc', 'aria-label': 'Curve to the next keyframe' }, ['ease', 'linear', 'hold'].map(function (c) { return h('option', { value: c, selected: key.c === c, text: c[0].toUpperCase() + c.slice(1) }); }));
-      cs.addEventListener('change', function () { key.c = cs.value; save(); buildTimeline(); });
+      var cs = h('select', { id: 'kfc', 'aria-label': 'Curve to the next keyframe' }, ['ease', 'linear', 'hold', 'curve'].map(function (c) { return h('option', { value: c, selected: key.c === c, text: c === 'curve' ? 'Curve (handles)' : c[0].toUpperCase() + c.slice(1) }); }));
+      cs.addEventListener('change', function () { key.c = cs.value; if (key.c === 'curve' && !key.h) key.h = CURVE0.slice(); save(); buildTimeline(); });
       ed = h('div', { class: 'kf' }, h('span', { text: laneInfo(ln.a).name + ' · bar ' + (Math.floor(key.t / 4) + 1) + '.' + (Math.floor(key.t % 4) + 1) }), h('label', { class: 'row' }, r, vv), cs,
         btn('Delete', function () { ln.keys.splice(TL.key, 1); TL.key = -1; save(); buildTimeline(); }, 'mini'));
-    } else ed = h('span', { class: 'dim hint', text: draw ? 'Draw: drag across a lane to draw its automation. Drag across the bar numbers to loop.' : 'Edit: tap a lane to add a keyframe, drag a keyframe to move it.' });
+    } else ed = h('span', { class: 'dim hint', text: TL_HINT[tool] });
     var ruler = loopRuler(buildTimeline);
     var inner = h('div', { class: 'tl-in', id: 'tlbody' }, ruler);
     inner.style.width = (zoom * 100) + '%';
@@ -9207,14 +9363,14 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     inner.append(h('div', { class: 'playhead' }));
     rc($('#timeline'), h('div', { class: 'tl-head' }, h('span', { class: 'sec', text: 'TIMELINE' }),
       btn(TL.playing ? 'Stop' : 'Play', function () { setPlaying(!TL.playing); buildTop(); buildTimeline(); }, 'mini play', TL.playing),
-      h('div', { class: 'seg', role: 'group', 'aria-label': 'Timeline tool' }, btn('Draw', function () { S.ui.draw = true; save(); buildTimeline(); }, 'mini', draw), btn('Edit', function () { S.ui.draw = false; save(); buildTimeline(); }, 'mini', !draw)),
       loopButton(buildTimeline),
       len, h('div', { class: 'seg', role: 'group', 'aria-label': 'Timeline zoom' }, btn('−', function () { zoomTo(zoom / 2); }, 'mini'), btn('+', function () { zoomTo(zoom * 2); }, 'mini'), btn('Fit', function () { zoomTo(1); }, 'mini')),
       laneOf(1) < 0 ? btn('+ Tempo lane', function () { S.lanes.push({ a: 1, keys: [{ t: 0, v: gp(1), c: 'linear' }] }); save(); buildTimeline(); }, 'mini') : null,
       ed, h('span', { class: 'grow' }), h('span', { class: 'mono dim', id: 'tlpos', text: '1.1' }),
       btn(full ? 'Exit full screen' : 'Full screen', function () { S.ui.tlFull = !full; if (!full) S.ui.timeline = true; refreshAll(); }, 'mini', full)),
-      h('div', { class: 'tl-body' }, inner), pinPanel(buildTimeline));
-    $('#bot').classList.toggle('full', full);
+      tlTools(full), h('div', { class: 'tl-body' }, inner), pinPanel(buildTimeline));
+    var bot = $('#bot'); bot.classList.toggle('full', full); bot.classList.toggle('see', full && S.ui.tlShape);
+    bot.style.setProperty('--lh', S.ui.tlLaneH + 'px'); bot.style.setProperty('--veil', S.ui.tlVeil + '%');
     tlFit(); var nb = document.querySelector('#timeline .tl-body'); nb.scrollLeft = keepX; nb.scrollTop = keepY;
     hooks.beat();
   }
@@ -9655,6 +9811,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
     ['Envelope', ['Each layer has Attack, Decay, Sustain and Release in the Layer tab. They shape the layer every time a note starts.', 'Attack is the time to rise to full level. Decay is the time to fall to the Sustain level. Sustain is the level held while the note lasts. Release is the time to fade after the note ends.', 'Piano-roll notes trigger the envelope of their own layer. The keyboard (on-screen keys, a hardware keyboard or MIDI notes) triggers the envelope of every layer that has no notes of its own when Global > Sound only while a key is held is on. With that switch off, a layer without notes sounds all the time and rests at its Sustain level; a key press still restarts the attack.', 'All four envelope controls can be automated in the timeline and mapped to MIDI.']],
     ['Layers on and off', ['Every layer has an On switch beside Mute and Solo, on its scope tile and in the Layer tab. Off stops the layer completely: no sound, no trace and no script work. Any combination of the four layers can be on.', 'Mute is different: a muted layer keeps drawing on its own scope but is left out of the sound. On can be automated in the timeline.', 'The Init preset starts with only layer 1 on.']],
     ['Effects', ['Each layer has eight slots. Choose an effect per slot and switch it on or off. Loading the same effect twice uses the later slot, except Spin, which adds up.', 'Auto speed: every effect has an Auto speed slider, which starts at Off. Turn it up and the effect moves by itself: its main settings travel smoothly from zero to the values you set and back again, faster as Auto speed rises. The values you set are the furthest the effect goes.', 'Stretch pulls the object apart along X, Y or Z. The middle gives way first and the ends follow, so a spiral ball opens at its waist before its poles move. Amount is how far the pull has gone, Elasticity is how much the middle leads the ends (0% stretches evenly), and Length is how long the object gets when fully stretched. Turn up Auto speed to make it pull apart and spring back by itself.', 'Four more effects: Ball wraps the flat picture over a dome, like a fisheye lens with a set radius. Grid draws the picture in every cell of a grid, from 2 x 2 to 5 x 5. Flower swells and pinches the outline in petals round the centre, and can turn. Shear leans the picture sideways or upward.', 'Jump makes the object leap between two places. It shows at its own position, vanishes, shows at the second position, vanishes, and repeats. Distance sets how far the second place is, and Axis chooses X, Y or Z. Visible for and Hidden for are locked to the tempo: 1/32, 1/16, 1/8, 1/4 or 1/2 of a bar, 1 bar, or 2, 4, 8, 16 or 32 bars. Set Hidden for to No gap to jump without disappearing.']],
+    ['Timeline drawing tools', ['The tools sit on the right, just above the bar numbers. Pen: drag to draw freely. Points: tap a lane to add a point, drag a point to move it, double-tap a point to delete it; the selected point\'s curve to the next one (Ease, Linear, Hold or Curve) is chosen in the bar at the top. Curve: as Points, but each new point is a curve with two handles (shown when the point is selected): drag them to bend the curve exactly. Line: drag from where a straight line starts to where it ends. Square, Ramp and Triangle: drag across bars to draw that pattern, one step per Snap length, between the height where you started and the height where you let go. Erase: drag across points to remove them.', 'Snap places everything on 1 bar, 1/2, 1/4, 1/8, 1/16 or 1/32 bar steps (Off still uses 1/64 bar).', 'Full screen (top right of the timeline) adds Track height, to make every lane taller for precise editing, and Shape, which shows the scope through the timeline while you edit; Cover sets how much the timeline covers it.']],
     ['Automation', ['Long-press or right-click any control to add a timeline lane, learn a MIDI knob, type a value or reset.', 'Tempo lane: press + Tempo lane in the timeline to draw the tempo over time. Playback, notes, pins, tempo-synced effects and scripts all speed up and slow down with it. This is for use on its own; inside a host such as AUM or GarageBand the host sets the tempo.', 'In the timeline, Draw lets you drag across a lane to draw its curve. Edit lets you tap to add keyframes, drag them, and choose Ease, Linear or Hold.', 'Each layer has its own colour block. Effect lanes take the colour of their effect. Full screen opens the whole timeline; use + Add lane on any layer.']],
     ['Piano roll', ['Every layer has its own piano roll: open it from the layer\'s colour block in the timeline or from the Layer tab. Double-tap a note to delete it. Draw adds notes on the grid and drags them longer. Select moves notes and resizes them from their right edge. Erase removes them. Scroll lets you pan on a touch screen.', 'Notes play when the timeline plays. A layer with notes sounds only during them and follows their pitch (with Keytrack on). Each layer plays one note at a time.']],
     ['Script pins', ["A script pin changes what a layer does at an exact moment. From the pin onward the layer runs the pinned script, until the next pin on that layer. For example: Typewriter at bar 1, Trail blur at bar 5, Disintegrate and reform at bar 9. Each layer has its own row of pins.", "Add a pin: press + Script pin on a layer's colour block in the timeline, or tap an empty spot on the pin strip (the Scripts row in the timeline, or the strip above the notes in the piano roll). Then choose a script from the list. You can also choose to switch the script off from that point.", "Move a pin: drag it along the strip. It snaps to the grid.", "Swap a pin's script: double-tap the pin, or select it and press Change script. Swapping resets that pin's sliders to the new script's starting values.", "Delete a pin: select it and press Delete pin.", "Pin sliders: tap a pin once to select it. A panel opens at the bottom with the sliders that script declares. Every pin keeps its own slider settings, so the same script pinned twice can look different each time. Slider defaults puts them back to the script's starting values. Done closes the panel.", "Preview: while the timeline is stopped, the selected pin runs on its layer so you can tune it by eye. Press Done to return the layer to its own script. While the timeline is playing, slider changes are heard and seen straight away if that pin is the one playing.", "Before the first pin, the layer runs its own script from the code window. The sliders in the code window and Mod tab belong to that script only and do not change pinned scripts.", "Pins follow the section looper, and are saved with the preset together with their slider settings. Clear layer removes a layer's pins.", "Good to know: the switch between pins is instant, with no crossfade. Pin sliders hold one value per pin and cannot be automated with timeline lanes. Pins are placed on the grid, in the same way as notes."]],
@@ -9797,7 +9954,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       topics: ['Live code', 'Script library', 'Fractals, attractors, flight and objects', 'Spiral engine and Radar engine', 'Script pins', 'Script stack', 'Scripts from other scope tools'] },
     { id: 'time', title: 'Timeline, piano roll and automation', try: ['Tap Timeline to open it along the bottom, then Play.', 'Open the piano roll for layer 1 and draw a few notes: drag to draw, double-tap a note to delete it.', 'Add a lane, pick a setting such as Rotate Y, and draw how it changes over the bars.', 'Set a loop round the bars you are working on.'],
       show: [['Timeline', function () { S.ui.timeline = true; save(); refreshAll(); }], ['Piano roll', function () { S.ui.timeline = true; save(); refreshAll(); openRoll(S.sel); }]],
-      topics: ['Piano roll', 'Automation', 'Timeline length and zoom', 'Looping a section', 'Keyframes and LFOs', 'LFOs', 'Envelopes, breakpoints and MIDI sources', 'Audio track', 'Program chain'] },
+      topics: ['Piano roll', 'Automation', 'Timeline length and zoom', 'Looping a section', 'Timeline drawing tools', 'Keyframes and LFOs', 'LFOs', 'Envelopes, breakpoints and MIDI sources', 'Audio track', 'Program chain'] },
     { id: 'input', title: 'Input and Audio react', intro: [['Pictures from incoming sound', 'Vektur Sonic can draw sound that comes into it (Vektur Sonic FX in a host, the microphone, or Vektur Vortex) or keep its own shapes and make them move with that sound. Input chooses the first; Audio react the second. Both are in Controls > Global.']],
       try: ['In a host, load Vektur Sonic FX after a sound source.', 'For the sound itself as a picture: Global > Input on Auto, or XY shape (with depth) for scope art.', 'To keep your shapes: Input on Off, Audio react on, Pulse on Layer 1 with Low.', 'Add a Route: High to layer 1 Rotate Z, so hi-hats twist the shape.'],
       show: [['Global settings', goTab('global')]],

@@ -132,7 +132,7 @@ body.hide #app { display: none; }
 #bot.full #keys { display: none; }
 #bot.full #timeline { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #bot.full .tl-body { flex: 1; max-height: none; }
-#bot.full .lane { height: 104px; }
+#bot.full .lane { height: var(--lh, 104px); }
 #bot.full .tl-sec { min-height: 44px; }
 
 #menu { position: fixed; z-index: 6; width: 260px; background: var(--line-soft); border: 1px solid var(--acc); border-radius: 6px; box-shadow: 0 12px 32px rgba(0, 0, 0, .6); overflow: hidden; }
@@ -317,3 +317,22 @@ html[data-theme="synthwave"] { --bg: #0D0812; --panel-rgb: 23, 14, 30; --line: #
 /* the ? beside a section title, and the guide entry it opens */
 .sec .help { margin-left: auto; min-width: 28px; min-height: 26px; padding: 0 8px; border-radius: 13px; }
 .man-sub.flash { outline: 2px solid var(--acc); outline-offset: 4px; transition: outline-color 1.5s; }
+
+/* timeline tools: on the right, just above the bar numbers */
+.tl-tools { display: flex; justify-content: flex-end; align-items: center; gap: 8px; flex-wrap: wrap; padding: 4px 10px; border-top: 1px solid var(--line-soft); }
+.tl-toolset button { min-width: 0; padding: 0 9px; }
+.tl-tools select { min-height: 32px; }
+.tl-opt { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
+.tl-opt input { width: 120px; }
+.lane .tr.t-point, .lane .tr.t-curve { cursor: copy; }
+.lane .tr.t-line, .lane .tr.t-square, .lane .tr.t-ramp, .lane .tr.t-tri { cursor: crosshair; }
+.lane .tr.t-erase { cursor: not-allowed; }
+.lane .tr .hl { fill: none; stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; opacity: .8; }
+.key.cv::after { border-radius: 3px; transform: rotate(45deg); }
+.hdl { position: absolute; width: 32px; height: 32px; min-height: 0; margin: -16px 0 0 -16px; padding: 0; border: 0; background: none; touch-action: none; cursor: grab; z-index: 1; }
+.hdl::after { content: ''; position: absolute; left: 11px; top: 11px; width: 10px; height: 10px; box-sizing: border-box; border-radius: 5px; background: var(--bg); border: 2px solid var(--kc, var(--acc)); }
+/* full screen with the shape showing through */
+#bot.full.see { background: color-mix(in srgb, var(--bg) var(--veil, 55%), transparent); }
+#bot.full.see .lane .ll, #bot.full.see .tl-head, #bot.full.see .tl-tools { background: color-mix(in srgb, var(--bg) calc(var(--veil, 55%) + 20%), transparent); }
+#app:has(#bot.full.see) > :not(#bot) { visibility: hidden; }
+body:has(#bot.full.see) #tiles { visibility: hidden; }

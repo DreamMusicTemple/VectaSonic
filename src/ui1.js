@@ -220,6 +220,9 @@
 
   /* ---------- state ---------- */
   var SCRIPT0 = '// Live code: return one point of the shape for t = 0 .. TAU\nslider petals(1, 8, 3);\nslider wobble(0, 1, 0.3);\n\nvec2 point(float t) {\n  float r = 0.6 + wobble * 0.2 * sin(time);\n  return vec2(r * cos(petals * t),\n              r * sin(2 * t));\n}\n';
+  /* timeline tools and snap (in beats; 0 is off, which still places points on a 1/64 bar grid) */
+  var TL_TOOLS = ['pen', 'point', 'curve', 'line', 'square', 'ramp', 'tri', 'erase'];
+  var TL_SNAPS = [[4, '1 bar'], [2, '1/2 bar'], [1, '1/4 bar'], [0.5, '1/8 bar'], [0.25, '1/16 bar'], [0.125, '1/32 bar'], [0, 'Off']];
   function defaults() {
     var p = {}, a;
     for (a in PARAMS) p[a] = PARAMS[a].def;
@@ -227,7 +230,7 @@
     return {
       v: 2, params: p, custom: {}, lanes: [], midi: {}, user: [], chain: { loop: true, withPlay: false, steps: [] }, preset: '', loop: { on: false, a: 0, b: 4 }, bars: 16, lfos: modList(), sel: 0, view: 'quad', tab: 'layer', rate: 48000,
       layers: [{ shape: 'Lissajous 3:2' }, { shape: 'Rose' }, { shape: 'Cube' }, { shape: 'Spiral' }].map(function (L) { L.script = SCRIPT0; L.sliders = []; L.mod = false; L.notes = []; L.pins = []; L.stack = []; L.stackMode = 'par'; L.stackBeats = 4; L.adds = []; L.grid = ['', '', '', '', '', '', '', '']; L.text = { str: 'VEKTUR SONIC', font: 'Vector', depth: 0 }; return L; }),
-      ui: { theme: 'phosphor', code: false, controls: true, timeline: true, keys: false, fs: false, hide: false, opacity: 60, link: true, monitor: true, tlFull: false, draw: true, tlZoom: 1, saver: false, awake: false }
+      ui: { theme: 'phosphor', code: false, controls: true, timeline: true, keys: false, fs: false, hide: false, opacity: 60, link: true, monitor: true, tlFull: false, draw: true, tlZoom: 1, saver: false, awake: false, tlTool: 'pen', tlSnap: 0.5, tlLaneH: 104, tlShape: false, tlVeil: 55 }
     };
   }
   function cleanVals(v) { var o = {}, k; if (v && typeof v === 'object') for (k in v) if (typeof v[k] === 'number' && isFinite(v[k])) o[k] = v[k]; return o; }
@@ -278,6 +281,9 @@
     if (typeof o.sel === 'number') d.sel = clamp(o.sel | 0, 0, 3);
     if ([44100, 48000, 96000, 192000].indexOf(o.rate) >= 0) d.rate = o.rate;
     d.ui.hide = false; d.ui.tlFull = false;
+    if (TL_TOOLS.indexOf(d.ui.tlTool) < 0) d.ui.tlTool = d.ui.draw ? 'pen' : 'point';
+    if (TL_SNAPS.map(function (x) { return x[0]; }).indexOf(d.ui.tlSnap) < 0) d.ui.tlSnap = 0.5;
+    d.ui.tlLaneH = clamp(d.ui.tlLaneH, 56, 360); d.ui.tlVeil = clamp(d.ui.tlVeil, 0, 95);
     return d;
   }
   try { var saved = localStorage.getItem(KEY); if (saved) S = applyState(JSON.parse(saved)); } catch (e) { /* storage unavailable: run with defaults */ }
@@ -482,7 +488,16 @@
     if (!started) return;
     var CV = { ease: 0, linear: 1, hold: 2 };
     send({ t: 'song', bars: S.bars, loopOn: S.loop.on, loopA: S.loop.a, loopB: S.loop.b,
-      lanes: S.lanes.map(function (ln) { var p = PARAMS[ln.a], k = []; ln.keys.slice().sort(function (x, y) { return x.t - y.t; }).forEach(function (q) { k.push(q.t, q.v, CV[q.c] || 0); }); return { a: ln.a, i: p.bool ? 2 : p.disc ? 1 : 0, keys: k }; }),
+      lanes: S.lanes.map(function (ln) {
+        /* a curve is sent to the engine as short straight steps (8 per beat, at least 12 per curve) */
+        var p = PARAMS[ln.a], k = [], ks = ln.keys.slice().sort(function (x, y) { return x.t - y.t; });
+        ks.forEach(function (q, i) {
+          var nx = ks[i + 1];
+          if (q.c === 'curve' && nx && nx.t > q.t) { var m = Math.max(12, Math.ceil((nx.t - q.t) * 8)); for (var j = 0; j < m; j++) { var f = j / m; k.push(q.t + (nx.t - q.t) * f, j ? curveVal(ln.a, q, nx, f) : q.v, 1); } }
+          else k.push(q.t, q.v, CV[q.c] || 0);
+        });
+        return { a: ln.a, i: p.bool ? 2 : p.disc ? 1 : 0, keys: k };
+      }),
       notes: S.layers.map(function (L) { var k = []; L.notes.forEach(function (n) { k.push(n.t, n.d, n.n); }); return k; }) });
     for (var l = 0; l < NL; l++) {
       var sig = JSON.stringify(S.layers[l].pins);
@@ -816,9 +831,22 @@
     if (b <= k[0].t) return k[0].v;
     for (var i = 0; i < k.length - 1; i++) {
       var p = k[i], n = k[i + 1];
-      if (b < n.t) { if (p.c === 'hold') return p.v; var f = (b - p.t) / ((n.t - p.t) || 1); if (p.c === 'ease') f = f * f * (3 - 2 * f); return p.v + (n.v - p.v) * f; }
+      if (b < n.t) { if (p.c === 'hold') return p.v; var f = (b - p.t) / ((n.t - p.t) || 1); if (p.c === 'curve') return curveVal(ln.a, p, n, f); if (p.c === 'ease') f = f * f * (3 - 2 * f); return p.v + (n.v - p.v) * f; }
     }
     return k[k.length - 1].v;
+  }
+  /* Curve points: a cubic Bezier from this point to the next. Its two handles are k.h = [x1, d1, x2, d2]: x is the
+     handle's place in time (0 to 1 across the segment), d its height above its own point (in 0-1 parameter units), so
+     moving a point carries its handles with it. */
+  var CURVE0 = [0.4, 0, 0.6, 0];
+  function curveH(k) { var q = k.h; return Array.isArray(q) && q.length === 4 && q.every(function (x) { return isFinite(+x); }) ? q : CURVE0; }
+  function curveVal(a, k0, k1, f) {
+    var P = PARAMS[a], y0 = clamp(toNorm(P, k0.v), 0, 1), y3 = clamp(toNorm(P, k1.v), 0, 1), q = curveH(k0);
+    var x1 = clamp(+q[0], 0, 1), x2 = clamp(+q[2], 0, 1), y1 = y0 + +q[1], y2 = y3 + +q[3], lo = 0, hi = 1, s = f;
+    /* the curve's time runs one way (handles stay inside the segment), so find s where it reaches f by halving */
+    for (var it = 0; it < 24; it++) { var u = 1 - s, x = 3 * u * u * s * x1 + 3 * u * s * s * x2 + s * s * s; if (x < f) lo = s; else hi = s; s = (lo + hi) / 2; }
+    var w = 1 - s, y = w * w * w * y0 + 3 * w * w * s * y1 + 3 * w * s * s * y2 + s * s * s * y3;
+    return fromNorm(P, clamp(y, 0, 1));
   }
   /* timeline length is per preset: 16, 32, 64, 96 or 128 bars */
   function syncBars() { BARS = S.bars || 16; BEATS = BARS * 4; }
