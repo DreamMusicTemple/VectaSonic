@@ -336,3 +336,8 @@ html[data-theme="synthwave"] { --bg: #0D0812; --panel-rgb: 23, 14, 30; --line: #
 #bot.full.see .lane .ll, #bot.full.see .tl-head, #bot.full.see .tl-tools { background: color-mix(in srgb, var(--bg) calc(var(--veil, 55%) + 20%), transparent); }
 #app:has(#bot.full.see) > :not(#bot) { visibility: hidden; }
 body:has(#bot.full.see) #tiles { visibility: hidden; }
+
+/* effects pins */
+.pin.fxpin { border-style: dashed; }
+.pin.fxpin.editing { box-shadow: 0 0 0 2px #FFFFFF; }
+.fxpinbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; border-color: var(--acc); }

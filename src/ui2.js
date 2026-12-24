@@ -268,7 +268,7 @@
     var L = S.layers[l], a;
     for (a in PARAMS) if (PARAMS[a].layer === l) setParam(+a, PARAMS[a].def, true);
     if (PIN.l === l) { PIN.l = -1; PIN.i = -1; } if (pinPrev.l === l) pinPrev = { l: -1, key: '' };
-    L.shape = 'Empty'; L.script = ''; L.sliders = []; L.notes = []; L.pins = []; L.stack = []; L.stackMode = 'par'; L.stackBeats = 4; L.stackErr = []; L.adds = []; L.grid = ['', '', '', '', '', '', '', '']; L.mod = false; L.status = ''; L.kind = ''; L.text = { str: 'VECTASONIC', font: 'Vector', depth: 0 };
+    L.shape = 'Empty'; L.script = ''; L.sliders = []; L.notes = []; L.pins = []; L.fxpins = []; delete L.fxBase; if (FXP.l === l) { FXP.pin = null; FXP.edit = null; } L.stack = []; L.stackMode = 'par'; L.stackBeats = 4; L.stackErr = []; L.adds = []; L.grid = ['', '', '', '', '', '', '', '']; L.mod = false; L.status = ''; L.kind = ''; L.text = { str: 'VECTASONIC', font: 'Vector', depth: 0 };
     S.lanes = S.lanes.filter(function (ln) { return PARAMS[ln.a].layer !== l; }); S.lfos.forEach(function (o, i) { o.dests = o.dests.filter(function (d) { return PARAMS[d.a].layer !== l; }); sendLfo(i); }); TL.lane = -1; TL.key = -1;
     sendSource(l); sendStack(l); sendAdds(l); save(); refreshAll();
   }
@@ -332,6 +332,7 @@
   }
   function tabFx(body) {
     var b = LB();
+    if (FXP.edit && FXP.l === S.sel) body.append(h('div', { class: 'card fxpinbar' }, h('b', { text: 'Editing effects pin ' + (S.layers[S.sel].fxpins.indexOf(FXP.edit) + 1) + ' (bar ' + (Math.floor(FXP.edit.t / 4) + 1) + ')' }), h('span', { class: 'grow' }), btn('Done', function () { finishFxEdit(true); }, 'mini on'), btn('Cancel', function () { finishFxEdit(false); }, 'mini')));
     for (var s = 0; s < 8; s++) (function (s) {
       var o = b + 20 + s * 5, type = Math.round(gp(o));
       var sel = h('select', { id: 'fxsel' + s, 'aria-label': 'Effect in slot ' + (s + 1) }, FX.map(function (f, i) { return h('option', { value: i, selected: i === type, text: f.name }); }));
@@ -998,7 +999,7 @@
       var add = h('select', { id: 'addLane' + l, 'aria-label': 'Add an automation lane' }, h('option', { value: '', text: '+ Add lane' }), laneChoices(l).map(function (o) { return h('option', { value: o[0], text: o[1] }); }));
       add.addEventListener('change', function () { if (add.value === '') return; var a = +add.value; S.lanes.push({ a: a, keys: [{ t: 0, v: gp(a), c: 'ease' }] }); save(); buildTimeline(); });
       var nn = l === undefined ? 0 : S.layers[l].notes.length;
-      var blk = h('div', { class: 'tl-sec' }, h('b', { text: l === undefined ? 'GLOBAL' : 'LAYER ' + (l + 1) }), l === undefined ? null : h('span', { text: S.layers[l].shape }), h('span', { class: 'grow' }), l === undefined ? null : btn('+ Script pin', function () { addPin(l, TL.playing ? Math.floor(TL.beat) : S.loop.on ? S.loop.a * 4 : 0, buildTimeline); }, 'mini pr'), l === undefined ? null : btn(nn ? 'Piano roll · ' + nn : 'Piano roll', function () { openRoll(l); }, 'mini pr'), add);
+      var blk = h('div', { class: 'tl-sec' }, h('b', { text: l === undefined ? 'GLOBAL' : 'LAYER ' + (l + 1) }), l === undefined ? null : h('span', { text: S.layers[l].shape }), h('span', { class: 'grow' }), l === undefined ? null : btn('+ Script pin', function () { addPin(l, TL.playing ? Math.floor(TL.beat) : S.loop.on ? S.loop.a * 4 : 0, buildTimeline); }, 'mini pr'), btn('+ Effects pin', function () { addFxPin(l, TL.playing ? Math.floor(TL.beat) : S.loop.on ? S.loop.a * 4 : 0); }, 'mini pr'), l === undefined ? null : btn(nn ? 'Piano roll · ' + nn : 'Piano roll', function () { openRoll(l); }, 'mini pr'), add);
       blk.style.background = l === undefined ? '#8FA896' : 'hsl(' + gp(LB(l) + 13) + ',70%,52%)';
       if (l !== undefined) blk.addEventListener('pointerdown', function (e) { if (!e.target.closest('select,button') && S.sel !== l) { S.sel = l; save(); refreshAll(); } });
       inner.append(blk);
@@ -1010,6 +1011,7 @@
         row.addEventListener('click', function () { openRoll(l); });
         inner.append(row);
       }
+      if (l !== undefined && (S.layers[l].fxpins || []).length) inner.append(h('div', { class: 'lane pl' }, h('div', { class: 'll' }, h('span', { text: 'Effects' })), fxPinStrip(l)));
       if (l !== undefined && S.layers[l].pins.length) inner.append(h('div', { class: 'lane pl' }, h('div', { class: 'll' }, h('span', { text: 'Scripts' })), pinStrip(l, buildTimeline)));
       mine.forEach(function (m) { inner.append(m); });
     });
@@ -1025,7 +1027,7 @@
       laneOf(1) < 0 ? btn('+ Tempo lane', function () { S.lanes.push({ a: 1, keys: [{ t: 0, v: gp(1), c: 'linear' }] }); save(); buildTimeline(); }, 'mini') : null,
       ed, h('span', { class: 'grow' }), h('span', { class: 'mono dim', id: 'tlpos', text: '1.1' }),
       btn(full ? 'Exit full screen' : 'Full screen', function () { S.ui.tlFull = !full; if (!full) S.ui.timeline = true; refreshAll(); }, 'mini', full)),
-      tlTools(full), h('div', { class: 'tl-body' }, inner), pinPanel(buildTimeline));
+      tlTools(full), h('div', { class: 'tl-body' }, inner), pinPanel(buildTimeline), fxPinPanel());
     var bot = $('#bot'); bot.classList.toggle('full', full); bot.classList.toggle('see', full && S.ui.tlShape);
     bot.style.setProperty('--lh', S.ui.tlLaneH + 'px'); bot.style.setProperty('--veil', S.ui.tlVeil + '%');
     tlFit(); var nb = document.querySelector('#timeline .tl-body'); nb.scrollLeft = keepX; nb.scrollTop = keepY;
@@ -1389,6 +1391,71 @@
 
   /* ---------- script pins on the timeline and piano roll ---------- */
   var PIN = { l: -1, i: -1, tap: 0, key: '' };
+  /* ---------- effects pins: from the pin's time on, the layer uses the 8 effect slots stored in the pin ---------- */
+  var FXP = { l: -1, pin: null, tap: 0, edit: null };
+  function addFxPin(l, t) {
+    var L = S.layers[l]; if (!L.fxpins) L.fxpins = [];
+    while (L.fxpins.some(function (q) { return q.t === t; }) && t < BEATS - 4) t += 4;
+    var pin = { t: t, fx: fxNow(l) };
+    L.fxpins.push(pin); L.fxpins.sort(function (a, b) { return a.t - b.t; });
+    FXP.l = l; FXP.pin = pin; save(); startFxEdit(l, pin);
+  }
+  /* editing a pin: the layer shows the pin's effects in the Effects tab; Done stores them in the pin and gives the layer
+     its own effects back (they are kept aside in L.fxBase meanwhile) */
+  function startFxEdit(l, pin) {
+    if (FXP.edit) finishFxEdit(true);
+    var L = S.layers[l], b = LB(l); L.fxBase = fxNow(l);
+    FXO.forEach(function (o, j) { setParam(b + o, pin.fx[j]); });
+    FXP.l = l; FXP.pin = pin; FXP.edit = pin;
+    if (S.sel !== l) S.sel = l;
+    S.tab = 'fx'; S.ui.controls = true; save(); refreshAll();
+  }
+  function finishFxEdit(keep) {
+    var pin = FXP.edit; if (!pin) return; var l = FXP.l, L = S.layers[l], b = LB(l);
+    if (keep) pin.fx = fxNow(l);
+    if (L.fxBase) { FXO.forEach(function (o, j) { setParam(b + o, L.fxBase[j]); }); delete L.fxBase; }
+    FXP.edit = null; save(); refreshAll();
+  }
+  function fxSummary(fx) {
+    var on = []; for (var s = 0; s < 8; s++) { var ty = Math.round(fx[s * 7]); if (ty && fx[s * 7 + 1] >= 0.5 && FX[ty]) on.push(FX[ty].name); }
+    return on.length ? on.join(', ') : 'No effects';
+  }
+  function fxPinStrip(l) {
+    var L = S.layers[l], hue = gp(LB(l) + 13), strip = h('div', { class: 'pins', role: 'group', 'aria-label': 'Effects pins for layer ' + (l + 1) });
+    var tAt = function (e) { var r = strip.getBoundingClientRect(); return clamp(Math.round((e.clientX - r.left) / r.width * BEATS * 4) / 4, 0, BEATS - 0.25); };
+    L.fxpins.forEach(function (pin, i) {
+      var nm = 'FX ' + (i + 1), b = h('button', { type: 'button', class: 'pin fxpin' + (FXP.pin === pin ? ' sel' : '') + (FXP.edit === pin ? ' editing' : ''), 'aria-label': 'Effects pin ' + (i + 1) + ': ' + fxSummary(pin.fx) + '. Double-tap to edit.' }, nm);
+      b.style.left = (pin.t / BEATS * 100) + '%'; b.style.setProperty('--pc', 'hsl(' + hue + ',85%,62%)');
+      var moved = false, held = false, x0 = 0, t0 = 0;
+      b.addEventListener('pointerdown', function (e) { e.stopPropagation(); held = true; moved = false; x0 = e.clientX; t0 = pin.t; try { b.setPointerCapture(e.pointerId); } catch (x) { /* fine */ } });
+      b.addEventListener('pointermove', function (e) { if (!held || (!moved && Math.abs(e.clientX - x0) < 5)) return; var t = clamp(Math.round((t0 + (e.clientX - x0) / strip.getBoundingClientRect().width * BEATS) * 4) / 4, 0, BEATS - 0.25); if (t !== pin.t) { pin.t = t; moved = true; b.style.left = (t / BEATS * 100) + '%'; } });
+      b.addEventListener('pointerup', function () {
+        if (!held) return; held = false;
+        L.fxpins.sort(function (a, c) { return a.t - c.t; });
+        var now = Date.now();
+        if (!moved && FXP.pin === pin && now - FXP.tap < 450) { FXP.tap = 0; startFxEdit(l, pin); return; }
+        FXP.tap = now; FXP.l = l; FXP.pin = pin; if (moved) save(); buildTimeline();
+      });
+      strip.append(b);
+    });
+    strip.addEventListener('pointerdown', function (e) { addFxPin(l, tAt(e)); });
+    return strip;
+  }
+  function fxPinPanel() {
+    var l = FXP.l, L = S.layers[l], pin = FXP.pin;
+    if (!L || !pin || (L.fxpins || []).indexOf(pin) < 0) return null;
+    var ed = FXP.edit === pin, i = L.fxpins.indexOf(pin);
+    var title = h('b', { text: 'EFFECTS PIN ' + (i + 1) + ' · Layer ' + (l + 1) + ' · bar ' + (Math.floor(pin.t / 4) + 1) + '.' + (Math.floor(pin.t % 4) + 1) });
+    title.style.color = 'hsl(' + gp(LB(l) + 13) + ',85%,62%)';
+    return h('div', { class: 'pinpanel' },
+      h('div', { class: 'trio wrap' }, title, h('span', { class: 'grow' }),
+        ed ? btn('Done', function () { finishFxEdit(true); }, 'mini on') : btn('Edit effects', function () { startFxEdit(l, pin); }, 'mini'),
+        ed ? btn('Cancel', function () { finishFxEdit(false); }, 'mini') : btn('Use the layer\'s effects now', function () { pin.fx = fxNow(l); save(); buildTimeline(); }, 'mini'),
+        ed ? null : btn('Delete pin', function () { L.fxpins.splice(i, 1); FXP.pin = null; save(); buildTimeline(); }, 'mini'),
+        ed ? null : btn('Close', function () { FXP.pin = null; buildTimeline(); }, 'mini')),
+      note(ed ? 'Editing this pin: the Effects tab now shows its effects, and every change goes into the pin. Press Done to keep them (Cancel to discard); the layer then gets its own effects back.'
+        : 'From bar ' + (Math.floor(pin.t / 4) + 1) + '.' + (Math.floor(pin.t % 4) + 1) + ', while the timeline plays, layer ' + (l + 1) + ' uses: ' + fxSummary(pin.fx) + '. Before the first pin it uses its own effects. Drag the pin to move it; double-tap it to edit.'));
+  }
   function addPin(l, t, after) {
     var L = S.layers[l];
     while (L.pins.some(function (q) { return q.t === t; }) && t < BEATS - 4) t += 4;
@@ -1468,6 +1535,7 @@
     ['Envelope', ['Each layer has Attack, Decay, Sustain and Release in the Layer tab. They shape the layer every time a note starts.', 'Attack is the time to rise to full level. Decay is the time to fall to the Sustain level. Sustain is the level held while the note lasts. Release is the time to fade after the note ends.', 'Piano-roll notes trigger the envelope of their own layer. The keyboard (on-screen keys, a hardware keyboard or MIDI notes) triggers the envelope of every layer that has no notes of its own when Global > Sound only while a key is held is on. With that switch off, a layer without notes sounds all the time and rests at its Sustain level; a key press still restarts the attack.', 'All four envelope controls can be automated in the timeline and mapped to MIDI.']],
     ['Layers on and off', ['Every layer has an On switch beside Mute and Solo, on its scope tile and in the Layer tab. Off stops the layer completely: no sound, no trace and no script work. Any combination of the four layers can be on.', 'Mute is different: a muted layer keeps drawing on its own scope but is left out of the sound. On can be automated in the timeline.', 'The Init preset starts with only layer 1 on.']],
     ['Effects', ['Each layer has eight slots. Choose an effect per slot and switch it on or off. Loading the same effect twice uses the later slot, except Spin, which adds up.', 'Auto speed: every effect has an Auto speed slider, which starts at Off. Turn it up and the effect moves by itself: its main settings travel smoothly from zero to the values you set and back again, faster as Auto speed rises. The values you set are the furthest the effect goes.', 'Stretch pulls the object apart along X, Y or Z. The middle gives way first and the ends follow, so a spiral ball opens at its waist before its poles move. Amount is how far the pull has gone, Elasticity is how much the middle leads the ends (0% stretches evenly), and Length is how long the object gets when fully stretched. Turn up Auto speed to make it pull apart and spring back by itself.', 'Four more effects: Ball wraps the flat picture over a dome, like a fisheye lens with a set radius. Grid draws the picture in every cell of a grid, from 2 x 2 to 5 x 5. Flower swells and pinches the outline in petals round the centre, and can turn. Shear leans the picture sideways or upward.', 'Jump makes the object leap between two places. It shows at its own position, vanishes, shows at the second position, vanishes, and repeats. Distance sets how far the second place is, and Axis chooses X, Y or Z. Visible for and Hidden for are locked to the tempo: 1/32, 1/16, 1/8, 1/4 or 1/2 of a bar, 1 bar, or 2, 4, 8, 16 or 32 bars. Set Hidden for to No gap to jump without disappearing.']],
+    ['Effects pins', ['An effects pin switches a layer to a different set of effects at an exact moment, as a script pin switches its script. Press + Effects pin on a layer in the timeline (or tap its Effects row). The Effects tab opens with the pin\'s effects: set up all eight slots as you like and press Done. The layer then gets its own effects back, and the pin keeps what you set.', 'While the timeline plays, from each pin onward the layer uses that pin\'s effects; before the first pin it uses its own. Drag a pin to move it, tap it to see what it holds, double-tap it to edit it. Use the layer\'s effects now copies the layer\'s current effects into the pin.', 'An effect setting that also has its own automation lane follows the lane, not the pins.']],
     ['Timeline drawing tools', ['The tools sit on the right, just above the bar numbers. Pen: drag to draw freely. Points: tap a lane to add a point, drag a point to move it, double-tap a point to delete it; the selected point\'s curve to the next one (Ease, Linear, Hold or Curve) is chosen in the bar at the top. Curve: as Points, but each new point is a curve with two handles (shown when the point is selected): drag them to bend the curve exactly. Line: drag from where a straight line starts to where it ends. Square, Ramp and Triangle: drag across bars to draw that pattern, one step per Snap length, between the height where you started and the height where you let go. Erase: drag across points to remove them.', 'Snap places everything on 1 bar, 1/2, 1/4, 1/8, 1/16 or 1/32 bar steps (Off still uses 1/64 bar).', 'Full screen (top right of the timeline) adds Track height, to make every lane taller for precise editing, and Shape, which shows the scope through the timeline while you edit; Cover sets how much the timeline covers it.']],
     ['Automation', ['Long-press or right-click any control to add a timeline lane, learn a MIDI knob, type a value or reset.', 'Tempo lane: press + Tempo lane in the timeline to draw the tempo over time. Playback, notes, pins, tempo-synced effects and scripts all speed up and slow down with it. This is for use on its own; inside a host such as AUM or GarageBand the host sets the tempo.', 'In the timeline, Draw lets you drag across a lane to draw its curve. Edit lets you tap to add keyframes, drag them, and choose Ease, Linear or Hold.', 'Each layer has its own colour block. Effect lanes take the colour of their effect. Full screen opens the whole timeline; use + Add lane on any layer.']],
     ['Piano roll', ['Every layer has its own piano roll: open it from the layer\'s colour block in the timeline or from the Layer tab. Double-tap a note to delete it. Draw adds notes on the grid and drags them longer. Select moves notes and resizes them from their right edge. Erase removes them. Scroll lets you pan on a touch screen.', 'Notes play when the timeline plays. A layer with notes sounds only during them and follows their pitch (with Keytrack on). Each layer plays one note at a time.']],
@@ -1611,7 +1679,7 @@
       topics: ['Live code', 'Script library', 'Fractals, attractors, flight and objects', 'Spiral engine and Radar engine', 'Script pins', 'Script stack', 'Scripts from other scope tools'] },
     { id: 'time', title: 'Timeline, piano roll and automation', try: ['Tap Timeline to open it along the bottom, then Play.', 'Open the piano roll for layer 1 and draw a few notes: drag to draw, double-tap a note to delete it.', 'Add a lane, pick a setting such as Rotate Y, and draw how it changes over the bars.', 'Set a loop round the bars you are working on.'],
       show: [['Timeline', function () { S.ui.timeline = true; save(); refreshAll(); }], ['Piano roll', function () { S.ui.timeline = true; save(); refreshAll(); openRoll(S.sel); }]],
-      topics: ['Piano roll', 'Automation', 'Timeline length and zoom', 'Looping a section', 'Timeline drawing tools', 'Keyframes and LFOs', 'LFOs', 'Envelopes, breakpoints and MIDI sources', 'Audio track', 'Program chain'] },
+      topics: ['Piano roll', 'Automation', 'Timeline length and zoom', 'Looping a section', 'Timeline drawing tools', 'Effects pins', 'Keyframes and LFOs', 'LFOs', 'Envelopes, breakpoints and MIDI sources', 'Audio track', 'Program chain'] },
     { id: 'input', title: 'Input and Audio react', intro: [['Pictures from incoming sound', 'Vektur Sonic can draw sound that comes into it (Vektur Sonic FX in a host, the microphone, or Vektur Vortex) or keep its own shapes and make them move with that sound. Input chooses the first; Audio react the second. Both are in Controls > Global.']],
       try: ['In a host, load Vektur Sonic FX after a sound source.', 'For the sound itself as a picture: Global > Input on Auto, or XY shape (with depth) for scope art.', 'To keep your shapes: Input on Off, Audio react on, Pulse on Layer 1 with Low.', 'Add a Route: High to layer 1 Rotate Z, so hi-hats twist the shape.'],
       show: [['Global settings', goTab('global')]],
