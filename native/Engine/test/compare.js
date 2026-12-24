@@ -181,6 +181,11 @@ send({ t: 'note', on: 1, n: 48 }); send({ t: 'note', on: 1, n: 55 }); send({ t: 
 send({ t: 'note', on: 1, n: 62 }); run('arp latch: new chord replaces', 200); send({ t: 'allNotesOff' });
 fresh(); send({ t: 'all', buf: base({ 75: 5, 76: 1, 77: 3, 78: 0.8, 79: 6, 80: 1, 81: 4, 82: 0.5, 500: 0.7, 28: -0.4 }) }); send({ t: 'tab', l: 0, buf: table('Cube', 512), n: 512 });
 run('mod wheel and pitch bend routes, audio react off', 200);
+// Sound: shapes, input, or both
+for (const [mon, lvl] of [[1, 1], [2, 0.6], [2, 1.8]]) {
+  fresh(); send({ t: 'all', buf: base({ 539: mon, 584: lvl, 21: 0, 572: 2, 573: 0.5, 67: 1, 68: 0.15, 99: 0.15, 69: 200, 70: 2500 }) }); send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 });
+  setSig(0.5, 220, 330); run('sound ' + mon + ' input level ' + lvl, 200); setSig(0, 0, 0); run('sound ' + mon + ' silence', 60);
+}
 // React on each layer (Audio react itself off), with Input in Auto: the sound must move the shapes and not replace layer 1
 {
   fresh(); send({ t: 'all', buf: base({ 21: 1, 22: 1, 67: 1.5, 68: 0.12, 99: 0.15, 69: 200, 70: 2500, 197: 1, 297: 1, 397: 1, 572: 1, 573: 0.8, 574: 0, 575: 2, 576: 1.2, 577: 1, 578: 3, 579: 0.7, 580: 2, 581: 4, 582: 1.5, 583: 3 }) });

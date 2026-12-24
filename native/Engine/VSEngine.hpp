@@ -418,6 +418,7 @@ public:
         // mono input (left = right): Y becomes the same sound a quarter cycle of the drawing layer's frequency later
         const double mf = P[100 + xl * 100 + 1]; const int mD = std::max(4, std::min(2000, (int)jsRound(sr / (4 * (mf > 1 ? mf : 1)))));
         // Output (globals 524 to 534): feedback, stereo mode, rotate, DC offset, clipping, smoothing, gain
+        const int mon = (int)jsRound(P[539]); const double mlv = P[584];
         const int osK = jsRound(P[536]) >= 2 ? 4 : jsRound(P[536]) >= 1 ? 2 : 1;
         if (osK > 1 && osK != osKc) { osKc = osK; osCoef(osc, 0.42 / osK); for (int l = 0; l < NL; l++) std::fill(L[l].osz, L[l].osz + 8, 0.0); } else if (osK == 1) osKc = 1;
         const bool zdf = P[535] > 0 && (P[537] < 19999 || P[538] > 0); const double zla = P[537] < 19999 ? 1 - std::exp(-TAU * (double)P[537] / sr) : 1, zha = P[538] > 0 ? 1 - std::exp(-TAU * (double)P[538] / sr) : 0;
@@ -427,6 +428,7 @@ public:
         for (int i = 0; i < n; i++) {
             const double t = time + i / sr;
             const double ea = iL ? iL[i] : 0; double eb = iR ? iR[i] : ea;
+            const double ia = ea, ib = eb;
             if (xm > 0 && xm < 3) {
                 mbuf[mbw & 4095] = (float)ea; mbw = (mbw + 1) & 0x3fffffff;
                 const double dif = ea > eb ? ea - eb : eb - ea, sum = (ea < 0 ? -ea : ea) + (eb < 0 ? -eb : eb);
@@ -525,6 +527,11 @@ public:
             if (og != 1) { sl *= og; sr2 *= og; }
             sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2;
             vizBuf[12 * VB + vi] = (float)sl; vizBuf[13 * VB + vi] = (float)sr2;
+            // Sound (global 539): 0 the shapes, 1 the input, 2 both (input at Input level, 584); the scope shows the shapes
+            if (mon != 0) {
+                if (mon == 1) { sl = ia * mlv; sr2 = ib * mlv; } else { sl += ia * mlv; sr2 += ib * mlv; }
+                sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2;
+            }
             if (trMix) { sl += ta * trVol; sr2 += tb * trVol; sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2; }
             oL[i] = (float)sl; oR[i] = (float)sr2;
             if (++vi >= VB) { vi = 0; if (host) host->viz(vizBuf, tbeat, playing); }

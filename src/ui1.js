@@ -102,6 +102,8 @@
   P(533, 'out.gain', 'Output gain', 0.1, 4, 1, { dec: 2, unit: '×', short: 'Gain' });
   P(534, 'out.smooth', 'Smoothing', 0, 1, 0, { pct: 1, short: 'Smoothing' });
   P(535, 'scope.depthShade', 'Far side dim', 0, 1, 0, { pct: 1, short: 'Depth darkness' });
+  P(539, 'out.sound', 'Sound', 0, 2, 0, { disc: 1, dec: 0, short: 'Sound' });
+  P(584, 'out.inputLevel', 'Input level', 0.01, 2, 1, { pct: 1, short: 'Input level' });
   P(536, 'out.oversampling', 'Oversampling', 0, 2, 0, { disc: 1, dec: 0, short: 'Oversampling' });
   P(537, 'scope.dimLowPass', 'Far side dim low-pass', 1, 20000, 20000, { unit: ' Hz', log: 1, dec: 0, short: 'Dim low-pass' });
   P(538, 'scope.dimHighPass', 'Far side dim high-pass', 0, 2000, 0, { unit: ' Hz', dec: 0, short: 'Dim high-pass' });
@@ -308,7 +310,7 @@
     if (p.disc) v = Math.round(v);
     S.params[a] = v;
     send({ t: 'p', a: a, v: v, i: p.disc || p.bool ? 1 : 0 });
-    if (v >= 0.5 && (a === 66 || (a >= 572 && a <= 581 && (a - 572) % 3 === 0))) wantMic();
+    if (v >= 0.5 && (a === 66 || a === 539 || (a >= 572 && a <= 581 && (a - 572) % 3 === 0))) wantMic();
     if (p.layer !== undefined && a - LB(p.layer) === 3 && S.layers[p.layer].shape !== 'Script' && S.layers[p.layer].shape !== 'Audio input') { clearTimeout(tabT[p.layer]); tabT[p.layer] = setTimeout(function () { sendSource(p.layer); }, 60); }
     var bs = binds[a]; if (bs) for (var i = 0; i < bs.length; i++) bs[i].fn(v);
     if (!quiet) save();
@@ -489,7 +491,7 @@
   function sendSong() { if (!songT) songT = setTimeout(songNow, 60); }
   /* Audio react and a layer's React listen to the input; in the app that means opening the microphone (it is never
      opened at launch unless one of them, or an Audio input layer, is in use) */
-  function reactInUse() { return gp(66) >= 0.5 || [572, 575, 578, 581].some(function (a) { return gp(a) >= 0.5; }); }
+  function reactInUse() { return gp(66) >= 0.5 || gp(539) >= 0.5 || [572, 575, 578, 581].some(function (a) { return gp(a) >= 0.5; }); }
   function wantMic() { if (NATIVE) send({ t: 'mic' }); else startInput(); }
   function pushAll() {
     var buf = new Float32Array(NP), a;
