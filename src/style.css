@@ -378,3 +378,9 @@ body:has(#bot.full.see) #tiles { visibility: hidden; }
 .pn.sel::after, .pn.hov::after { right: 2px; }
 .pn.hov { filter: brightness(1.15); }
 .pn.sel::after, .pn.hov::after { right: -5px; width: 4px; background: #FFFFFF; }
+
+/* Frequency with Notes: full-width slider, the note and Hz underneath */
+.freqsub { display: flex; align-items: center; gap: 8px; margin: -4px 0 6px; padding-left: var(--labw, 0); }
+.freqsub .freqinfo { color: var(--acc); font-size: 13px; }
+.freqsub button { min-height: 28px; }
+.row.nv .val { display: none; }

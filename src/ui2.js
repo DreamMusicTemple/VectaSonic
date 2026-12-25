@@ -340,9 +340,13 @@
       save(); buildInsp();
     }, 'mini', on);
     b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.setAttribute('aria-label', 'Snap Frequency to musical notes');
-    var row = slider(a, 'Frequency', 'insp', on ? fm : undefined, undefined, on ? snap : undefined);
-    row.append(b);
-    return row;
+    /* the slider keeps the whole row; with Notes on, the note and Hz go on the line underneath, with the button */
+    var row = slider(a, 'Frequency', 'insp', undefined, undefined, on ? snap : undefined);
+    if (!on) return h('div', { class: 'freqwrap' }, row, h('div', { class: 'freqsub' }, h('span', { class: 'grow' }), b));
+    row.classList.add('nv');
+    var info = h('span', { class: 'freqinfo mono' }), upd = function () { info.textContent = fm(gp(a)); };
+    bind(a, upd, 'insp'); upd();
+    return h('div', { class: 'freqwrap' }, row, h('div', { class: 'freqsub' }, info, h('span', { class: 'grow' }), b));
   }
   function layerReact(l) {
     var q = 572 + l * 3, band = Math.round(gp(q));
