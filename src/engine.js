@@ -484,7 +484,7 @@ function VSEngineFactory() {
         xs: [], xn: 0, xmode: 0, xbeats: 4, fph: new Float32Array(8), hide: 0, jg: 1,
         inc: 0, lvl: 0, act: 1, phs: 0, tx: 0, ty: 0, tz: 0, dupN: 1, dupOff: 0, dupSpr: 1, fold: 0, drive: 1, thr: 1, fmix: 1,
         wob: 0, wobRate: 0, wobWaves: 1, crush: 0, trLen: 1, tr: 0, kal: 0, kalM: 0, tw: 0, twAx: 1, bend: 0, rip: 0, ripW: 0, ripR: 0, ripPh: 0,
-        pulse: 1, pe: 0, kp: 1, jit: 0, sm: 1, sx: 0, sy: 0, zl: 0, zh: 0, osz: new Float64Array(8), dash: 0, duty: 1, dashPh: 0, fish: 0, gin: 1, swap: 0,
+        pulse: 1, pe: 0, kp: 1, jit: 0, sm: 1, sx: 0, sy: 0, ax: 0, ay: 0, zl: 0, zh: 0, osz: new Float64Array(8), dash: 0, duty: 1, dashPh: 0, fish: 0, gin: 1, swap: 0,
         onn: 1, strA: 0, strE: 0, strS: 1, strAx: 1,
         ball: 0, ballR: 1, grid: 0, gridS: 1, flo: 0, floN: 5, floPh: 0, shx: 0, shy: 0, zN: 0, zSn: 0, zW: 1, zph: 0,
         at: [null, null, null, null], an: [0, 0, 0, 0], camWas: false,
@@ -508,7 +508,7 @@ function VSEngineFactory() {
       this.cam = null;
       this.viz = new Float32Array(VB * 14); this.vi = 0;
       /* arpeggiator: keys in the order pressed, keys physically down (for Latch), the step it started on, the last step played */
-      this.keys = []; this.phys = []; this.arpK0 = 0; this.arpStep = -1e9; this.arpGate = 0; this.arpSeq = [];
+      this.keys = []; this.phys = []; this.tkeys = []; this.tks = []; this.arpK0 = 0; this.arpStep = -1e9; this.arpGate = 0; this.arpSeq = [];
       /* stage 3: glided keyboard note, velocity, output feedback / smoothing state */
       this.gn = 60; this.glj = true; this.vel = 1; this.ecv = 0; this.fbx = 0; this.fby = 0; this.fh1 = 0; this.fh2 = 0; this.so1 = 0; this.so2 = 0;
       this.time = 0; this.beat = 0; this.note = 60; this.held = 0; this.mx = 0; this.my = 0; this.regen = 0;
@@ -635,6 +635,16 @@ function VSEngineFactory() {
           if (ln.i === 2) v = v >= 0.5 ? 1 : 0; else if (ln.i === 1) v = Math.round(v);
           T[ln.a] = v; if (ln.i) { Q[ln.a] = v; P[ln.a] = v; }
         }
+        /* with the arpeggiator on, every timeline note sounding now is one of its keys (in the order they started) */
+        const TK = this.tkeys, TS = this.tks, had = TK.length; TK.length = 0; TS.length = 0;
+        if (P[501] >= 0.5) for (let l = 0; l < NL; l++) {
+          const nt = sg.notes[l];
+          for (let j = 0; j < nt.length; j += 3) if (nt[j] <= b && b < nt[j] + nt[j + 1] && TK.indexOf(nt[j + 2]) < 0 && TK.length < 32) {
+            let q = TK.length; while (q > 0 && TS[q - 1] > nt[j]) q--;
+            TK.splice(q, 0, nt[j + 2]); TS.splice(q, 0, nt[j]);
+          }
+        }
+        if (!had && TK.length && !this.keys.length) { this.arpK0 = -1; this.arpStep = -1e9; }
         for (let l = 0; l < NL; l++) {
           const L = this.L[l], pins = this.pins[l], nt = sg.notes[l];
           let idx = -1, bt = -1;
@@ -661,6 +671,7 @@ function VSEngineFactory() {
           L.pcur = -1;
           if (L.nseq) { L.nseq = false; L.nkey = -1; L.seq = false; L.held = 0; }
         }
+        this.tkeys.length = 0; this.tks.length = 0;
       }
       this.loopReset = this.playing && !this.wasPlaying;   /* effect loops count again from the start of playback */
       this.wasPlaying = this.playing;
@@ -756,11 +767,13 @@ function VSEngineFactory() {
          Harmonic (517), Octave (516) and Tune in cents (515) scale every layer */
       const f0 = P[522] >= 0.5 ? P[1] / 60 * P[523] : P[b + 1];
       const pm = P[521] * Math.round(P[517]) * Math.pow(2, Math.round(P[516]) + P[515] / 1200);
-      L.inc = f0 * pm * (P[b + 18] >= 0.5 ? Math.pow(2, ((L.seq ? L.note : this.gn) - 60 + P[28] * P[29]) / 12) : 1) / this.sr;
+      /* timeline notes go through the arpeggiator when it is on: those layers then follow it */
+      const viaArp = P[501] >= 0.5 && this.tkeys.length > 0;
+      L.inc = f0 * pm * (P[b + 18] >= 0.5 ? Math.pow(2, ((L.seq && !viaArp ? L.note : this.gn) - 60 + P[28] * P[29]) / 12) : 1) / this.sr;
       /* pitch envelope: each note starts Pitch drop semitones away (98) and glides home over Pitch time (99); drums get their thump from this */
       L.kp = Math.exp(-4 / (this.sr * Math.max(0.001, P[b + 99])));
       /* envelope: gated by the layer's piano-roll notes, or by the keyboard when 'sound only while a key is held' is on; otherwise always open */
-      L.gt = L.seq ? L.held : P[501] >= 0.5 ? this.arpGate : P[6] >= 0.5 ? (this.held > 0 ? 1 : 0) : 1;
+      L.gt = L.seq && !viaArp ? L.held : P[501] >= 0.5 ? this.arpGate : P[6] >= 0.5 ? (this.held > 0 ? 1 : 0) : 1;
       L.ka = 1 / (Math.max(0.0005, P[b + 77]) * this.sr); L.kd = 1 - Math.exp(-4 / (this.sr * Math.max(0.002, P[b + 78])));
       L.kr = 1 - Math.exp(-4 / (this.sr * Math.max(0.002, P[b + 80]))); L.sus = P[b + 79];
       L.lvl = P[b] * (L.seq ? 1 : 1 - P[519] * (1 - this.vel)); L.phs = P[b + 2] / 360; L.gin = P[b + 19]; L.swap = P[b + 76] >= 0.5 ? 1 : 0;
@@ -1287,7 +1300,7 @@ function VSEngineFactory() {
        between each, 10 high note between each. Octaves add copies above, below or both. Swing delays every second step;
        Ratchet repeats each step; Rests skip steps at random (the same on every pass); Steps restarts the pattern. */
     arpTick() {
-      const P = this.P, K = this.keys;
+      const P = this.P, K = this.keys.length ? this.keys : this.tkeys;   /* held keys first, otherwise the timeline's notes */
       if (!(P[501] >= 0.5) || !K.length) { this.arpGate = 0; return; }
       const RB = [0.125, 1 / 6, 0.25, 1 / 3, 0.375, 0.5, 2 / 3, 0.75, 1, 1.5, 2, 4];
       const SL = RB[Math.min(11, Math.max(0, Math.round(P[503])))], sw = P[507], b = this.beat;
@@ -1312,7 +1325,7 @@ function VSEngineFactory() {
       const id = k * 4 + sub;
       if (id !== this.arpStep) {
         this.arpStep = id;
-        if (!rest) { this.note = nn; if (P[512] >= 0.5 || sub === 0) { this.ntrig++; for (let i = 0; i < NL; i++) if (!this.L[i].seq) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; } } }
+        if (!rest) { this.note = nn; if (P[512] >= 0.5 || sub === 0) { this.ntrig++; for (let i = 0; i < NL; i++) if (!this.L[i].seq || this.tkeys.length) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; } } }
       }
       this.arpGate = !rest && inG ? 1 : 0;
     }
@@ -1320,7 +1333,7 @@ function VSEngineFactory() {
     /* the block is worked in smaller pieces while the arpeggiator plays (32 samples) or a fast LFO runs (32, 16 or 8
        samples for LFOs above 20, 60 or 150 Hz), so that steps and LFO movement land on time */
     process(oL, oR, n, iL, iR) {
-      let cs = this.P[501] >= 0.5 && this.keys.length ? 32 : 0;
+      let cs = this.P[501] >= 0.5 && (this.keys.length || this.tkeys.length) ? 32 : 0;
       const fh = this.fastHz(); if (fh > 20) { const c = fh > 150 ? 8 : fh > 60 ? 16 : 32; if (!cs || c < cs) cs = c; }
       if (cs && n > cs) {
         for (let o = 0; o < n; o += cs) { const m = Math.min(cs, n - o); this.process1(oL.subarray(o, o + m), oR.subarray(o, o + m), m, iL ? iL.subarray(o, o + m) : iL, iR ? iR.subarray(o, o + m) : iR); }
@@ -1396,7 +1409,7 @@ function VSEngineFactory() {
       const mf = P[100 + xl * 100 + 1], mD = Math.max(4, Math.min(2000, Math.round(sr / (4 * (mf > 1 ? mf : 1)))));
       /* Output (globals 524 to 534): feedback through high- and low-pass filters, stereo mode, rotate, DC offset,
          soft or hard clipping at Clip level, smoothing, then gain */
-      const mon = Math.round(P[539]), mlv = P[584], slv = P[585];
+      const mon = Math.round(P[539]), mlv = P[584], slv = P[585], keepLv = P[586] < 0.5;
       const osK = Math.round(P[536]) >= 2 ? 4 : Math.round(P[536]) >= 1 ? 2 : 1;
       if (osK > 1 && osK !== this.osKc) { this.osKc = osK; osCoef(this.osc, 0.42 / osK); for (let l = 0; l < NL; l++) Ls[l].osz.fill(0); } else if (osK === 1) this.osKc = 1;
       const zdf = P[535] > 0 && (P[537] < 19999 || P[538] > 0), zla = P[537] < 19999 ? 1 - Math.exp(-TAU * P[537] / sr) : 1, zha = P[538] > 0 ? 1 - Math.exp(-TAU * P[538] / sr) : 0;
@@ -1425,9 +1438,9 @@ function VSEngineFactory() {
           if (j >= 0 && j < this.trN - 1) { const f = rp - j, g = this.trFade; ta = (this.trL[j] + (this.trL[j + 1] - this.trL[j]) * f) * g; tb = (this.trR[j] + (this.trR[j + 1] - this.trR[j]) * f) * g; }
           this.trRp = rp + trStep; if (this.trFade < 1) { this.trFade += 1 / 256; if (this.trFade > 1) this.trFade = 1; }
         }
-        let sl = 0, sr2 = 0;
+        let sl = 0, sr2 = 0, dl = 0, dr = 0;
         for (let l = 0; l < NL; l++) {
-          const L = Ls[l]; let x = 0, y = 0, bl = 0, on = false;
+          const L = Ls[l]; let x = 0, y = 0, bl = 0, on = false, ax = 0, ay = 0, cpy = false;
           const tin = trDraw && l === trLay, xin = (xon && l === xl) || tin;
           if (!L.onn && !xin) bl = 3;
           else if (L.input || xin) {
@@ -1463,6 +1476,15 @@ function VSEngineFactory() {
               bl = d > 0.001 ? -(d > 0.95 ? 0.95 : d) : 0;
             }
             if (L.phs > 0.0005) { let u2 = L.ph + L.phs; u2 -= Math.floor(u2); this.pt(L, u2, t); y = o[1]; }
+            /* Copies keep the level (global 586 = 0): the picture shows the copies, the sound plays the shape once at
+               full size, read again here with Duplicate, Grid, Zoom, Spin zoom and Fly-through set aside */
+            if (keepLv && (L.dupN > 1 || L.grid > 1 || L.zN > 0 || L.z2N > 0 || L.flyN > 0)) {
+              const s0 = L.dupN, s1 = L.grid, s2 = L.zN, s3 = L.z2N, s4 = L.flyN;
+              L.dupN = 1; L.grid = 0; L.zN = 0; L.z2N = 0; L.flyN = 0;
+              this.pt(L, L.ph, t); ax = o[0]; ay = o[1];
+              if (L.phs > 0.0005) { let u2 = L.ph + L.phs; u2 -= Math.floor(u2); this.pt(L, u2, t); ay = o[1]; }
+              L.dupN = s0; L.grid = s1; L.zN = s2; L.z2N = s3; L.flyN = s4; cpy = true;
+            }
             on = true;
           }
           if (on) {
@@ -1471,6 +1493,7 @@ function VSEngineFactory() {
             L.jg += ((L.hide ? 0 : 1) - L.jg) * 0.03;
             const ge = this.ecv === 1 ? Math.sqrt(L.genv) : this.ecv === 2 ? L.genv * L.genv : L.genv;
             const g = L.lvl * master * L.fade * ge * L.jg; x *= g; y *= g;
+            if (cpy) { ax *= g; ay *= g; if (!(ax > -8 && ax < 8)) ax = 0; if (!(ay > -8 && ay < 8)) ay = 0; }
             if (L.mkOn) { const q = ((L.ph * 256) | 0) & 255; L.mk[q * 2] = x; L.mk[q * 2 + 1] = y; }
             const ms = tm[l];
             if (ms >= 0) {
@@ -1490,10 +1513,11 @@ function VSEngineFactory() {
             if (!(x > -8 && x < 8)) x = 0;
             if (!(y > -8 && y < 8)) y = 0;
             if (L.sm < 1) { L.sx += (x - L.sx) * L.sm; L.sy += (y - L.sy) * L.sm; x = L.sx; y = L.sy; }
+            if (cpy) { if (bl >= 3 && (L.hide || (L.mkOn && !L.mkShow))) { ax = x; ay = y; } else if (L.sm < 1) { L.ax += (ax - L.ax) * L.sm; L.ay += (ay - L.ay) * L.sm; ax = L.ax; ay = L.ay; } }
           }
           const v = l * 3 * VB + vi;
           viz[v] = x; viz[v + VB] = y; viz[v + 2 * VB] = bl;
-          if ((L.act && L.onn) || xin) { sl += x; sr2 += y; }
+          if ((L.act && L.onn) || xin) { sl += x; sr2 += y; if (cpy) { dl += ax - x; dr += ay - y; } }
         }
         if (fbA > 0) { sl += fbA * this.fbx; sr2 += fbA * this.fby; }
         if (stm !== 0) {
@@ -1512,6 +1536,8 @@ function VSEngineFactory() {
         if (og !== 1) { sl *= og; sr2 *= og; }
         sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2;
         viz[12 * VB + vi] = sl; viz[13 * VB + vi] = sr2;
+        /* the sound of layers with copies: the difference between the shape at full size and the copies as drawn */
+        if (dl !== 0 || dr !== 0) { sl += dl; sr2 += dr; sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2; }
         /* Sound (global 539): what you hear: 0 the shapes, 1 the input (microphone or incoming audio), 2 both, the input at
            Input level (584); the scope still shows the shapes */
         /* Shape level (585) sets how loud the shapes are without changing their size on the scope */

@@ -43,7 +43,7 @@ struct Layer {
     std::vector<std::unique_ptr<Script>> xs; int xn = 0, xmode = 0; double xbeats = 4; float fph[8] = { 0 }; int hide = 0; double jg = 1;
     double inc = 0, lvl = 0; int act = 1; double phs = 0, tx = 0, ty = 0, tz = 0; int dupN = 1; double dupOff = 0, dupSpr = 1; int fold = 0; double drive = 1, thr = 1, fmix = 1;
     double wob = 0, wobRate = 0, wobWaves = 1; int crush = 0; double trLen = 1, tr = 0; int kal = 0, kalM = 0; double tw = 0; int twAx = 1; double bend = 0, rip = 0, ripW = 0, ripPh = 0;
-    double pulse = 1, jit = 0, sm = 1, sx = 0, sy = 0, zl = 0, zh = 0, osz[8] = { 0 }; int dash = 0; double duty = 1, dashPh = 0, fish = 0, gin = 1; int swap = 0;
+    double pulse = 1, jit = 0, sm = 1, sx = 0, sy = 0, ax = 0, ay = 0, zl = 0, zh = 0, osz[8] = { 0 }; int dash = 0; double duty = 1, dashPh = 0, fish = 0, gin = 1; int swap = 0;
     int onn = 1; double strA = 0, strE = 0, strS = 1; int strAx = 1;
     double ball = 0, ballR = 1; int grid = 0; double gridS = 1, flo = 0, floN = 5, floPh = 0, shx = 0, shy = 0;
     int zN = 0; double zSn = 0, zW = 1, zph = 0;   // Zoom effect
@@ -79,7 +79,7 @@ public:
     float vizBuf[VB * 14]; int vi = 0;
     double time = 0, beat = 0, note = 60; int held = 0; double mx = 0, my = 0;
     // arpeggiator: keys in the order pressed, keys physically down (for Latch), start step, last step played; fixed storage
-    double keys[32] = { 0 }, phys[32] = { 0 }; int nkeys = 0, nphys = 0; long long arpK0 = 0; long long arpStep = -1000000000; int arpGate = 0; bool arpFresh = true;
+    double keys[32] = { 0 }, phys[32] = { 0 }, tkeys[32] = { 0 }, tks[32] = { 0 }; int nkeys = 0, nphys = 0, ntk = 0; long long arpK0 = 0; long long arpStep = -1000000000; int arpGate = 0; bool arpFresh = true;
     // stage 3: glided keyboard note, velocity, output feedback / smoothing state
     double gn = 60; bool glj = true; double vel = 1; int ecv = 0; double fbx = 0, fby = 0, fh1 = 0, fh2 = 0, so1 = 0, so2 = 0;
     double arpE[128] = { 0 }, arpS[256] = { 0 };
@@ -267,7 +267,8 @@ public:
     static void sortUp(double* a, int n) { for (int i = 1; i < n; i++) { const double v = a[i]; int j = i - 1; while (j >= 0 && a[j] > v) { a[j + 1] = a[j]; j--; } a[j + 1] = v; } }
     // Arpeggiator (globals 501 to 512): the held keys as a tempo-synced pattern; see the web engine for the modes
     void arpTick() {
-        if (!(P[501] >= 0.5) || !nkeys) { arpGate = 0; return; }
+        const double* K = nkeys ? keys : tkeys; const int nK = nkeys ? nkeys : ntk;   // held keys first, otherwise the timeline's notes
+        if (!(P[501] >= 0.5) || !nK) { arpGate = 0; return; }
         static const double RB[12] = { 0.125, 1.0 / 6, 0.25, 1.0 / 3, 0.375, 0.5, 2.0 / 3, 0.75, 1, 1.5, 2, 4 };
         const double SL = RB[std::min(11, std::max(0, (int)jsRound(P[503])))], sw = P[507], b = beat;
         const double pr = std::floor(b / (2 * SL)), x = b - pr * 2 * SL, l1 = SL * (1 + sw);
@@ -277,9 +278,9 @@ public:
         const bool inG = (b - st) - sub * sl < std::max(0.05, (double)P[506]) * sl;
         long long idx = k - arpK0; const int stp = (int)jsRound(P[511]); if (stp > 0) idx = ((idx % stp) + stp) % stp;
         const int mode = (int)jsRound(P[502]), O = std::max(1, std::min(4, (int)jsRound(P[504]))), om = (int)jsRound(P[505]);
-        double base[32]; for (int i = 0; i < nkeys; i++) base[i] = keys[i]; if (mode != 6) sortUp(base, nkeys);
+        double base[32]; for (int i = 0; i < nK; i++) base[i] = K[i]; if (mode != 6) sortUp(base, nK);
         double oc[4]; int no = 1; oc[0] = 0; for (int j = 1; j < O; j++) oc[no++] = om == 1 ? -j : om == 2 ? ((j % 2) ? (j + 1) / 2 : -j / 2) : j;
-        int n0 = 0; for (int a = 0; a < no; a++) for (int c = 0; c < nkeys; c++) arpE[n0++] = base[c] + 12 * oc[a];
+        int n0 = 0; for (int a = 0; a < no; a++) for (int c = 0; c < nK; c++) arpE[n0++] = base[c] + 12 * oc[a];
         if (mode != 6) sortUp(arpE, n0);
         double* S = arpS; int L2 = 0;
         if (mode == 1) { for (int i = 0; i < n0; i++) S[L2++] = arpE[n0 - 1 - i]; }
@@ -297,7 +298,7 @@ public:
         const long long id = k * 4 + sub;
         if (id != arpStep) {
             arpStep = id;
-            if (!rest) { note = nn; if (P[512] >= 0.5 || sub == 0) { ntrig++; for (int i = 0; i < NL; i++) if (!L[i].seq) { L[i].st = 0; L[i].pe = P[198 + i * 100]; } } }
+            if (!rest) { note = nn; if (P[512] >= 0.5 || sub == 0) { ntrig++; for (int i = 0; i < NL; i++) if (!L[i].seq || ntk) { L[i].st = 0; L[i].pe = P[198 + i * 100]; } } }
         }
         arpGate = !rest && inG ? 1 : 0;
     }
@@ -351,7 +352,7 @@ public:
     // with the arpeggiator running, a block is worked in 32-sample pieces so its steps land within 0.7 ms
     void process(float* oL, float* oR, int n, const float* iL, const float* iR) {
         // smaller pieces while the arpeggiator plays (32) or a fast LFO runs (32, 16 or 8 samples above 20, 60, 150 Hz)
-        int cs = P[501] >= 0.5 && nkeys ? 32 : 0;
+        int cs = P[501] >= 0.5 && (nkeys || ntk) ? 32 : 0;
         const double fh = fastHz(); if (fh > 20) { const int c = fh > 150 ? 8 : fh > 60 ? 16 : 32; if (!cs || c < cs) cs = c; }
         if (cs && n > cs) { for (int o = 0; o < n; o += cs) { const int m = std::min(cs, n - o); process1(oL + o, oR + o, m, iL ? iL + o : iL, iR ? iR + o : iR); } return; }
         process1(oL, oR, n, iL, iR);
@@ -420,7 +421,7 @@ public:
         // mono input (left = right): Y becomes the same sound a quarter cycle of the drawing layer's frequency later
         const double mf = P[100 + xl * 100 + 1]; const int mD = std::max(4, std::min(2000, (int)jsRound(sr / (4 * (mf > 1 ? mf : 1)))));
         // Output (globals 524 to 534): feedback, stereo mode, rotate, DC offset, clipping, smoothing, gain
-        const int mon = (int)jsRound(P[539]); const double mlv = P[584], slv = P[585];
+        const int mon = (int)jsRound(P[539]); const double mlv = P[584], slv = P[585]; const bool keepLv = P[586] < 0.5;
         const int osK = jsRound(P[536]) >= 2 ? 4 : jsRound(P[536]) >= 1 ? 2 : 1;
         if (osK > 1 && osK != osKc) { osKc = osK; osCoef(osc, 0.42 / osK); for (int l = 0; l < NL; l++) std::fill(L[l].osz, L[l].osz + 8, 0.0); } else if (osK == 1) osKc = 1;
         const bool zdf = P[535] > 0 && (P[537] < 19999 || P[538] > 0); const double zla = P[537] < 19999 ? 1 - std::exp(-TAU * (double)P[537] / sr) : 1, zha = P[538] > 0 ? 1 - std::exp(-TAU * (double)P[538] / sr) : 0;
@@ -447,9 +448,9 @@ public:
                 if (jd >= 0 && jd < (double)(trN - 1)) { const long long j = (long long)jd; const double f = rp - jd, g = trFade; ta = (trL[j] + (trL[j + 1] - trL[j]) * f) * g; tb = (trR[j] + (trR[j + 1] - trR[j]) * f) * g; }
                 trRp = rp + trStep; if (trFade < 1) { trFade += 1.0 / 256; if (trFade > 1) trFade = 1; }
             }
-            double sl = 0, sr2 = 0;
+            double sl = 0, sr2 = 0, dl = 0, dr = 0;
             for (int l = 0; l < NL; l++) {
-                Layer& y = L[l]; double x = 0, yy = 0, bl = 0; bool on = false;
+                Layer& y = L[l]; double x = 0, yy = 0, bl = 0; bool on = false; double ax = 0, ay = 0; bool cpy = false;
                 const bool tin = trDraw && l == trLay, xin = (xon && l == xl) || tin;
                 if (!y.onn && !xin) bl = 3;
                 else if (y.input || xin) {
@@ -482,6 +483,14 @@ public:
                         bl = d > 0.001 ? -(d > 0.95 ? 0.95 : d) : 0;
                     }
                     if (y.phs > 0.0005) { double u2 = y.ph + y.phs; u2 -= std::floor(u2); pt(y, u2, t); yy = o[1]; }
+                    // Copies keep the level (586 = 0): the sound plays the shape once at full size, read with the copy effects set aside
+                    if (keepLv && (y.dupN > 1 || y.grid > 1 || y.zN > 0 || y.z2N > 0 || y.flyN > 0)) {
+                        const int s0 = y.dupN, s1 = y.grid, s2 = y.zN, s3 = y.z2N, s4 = y.flyN;
+                        y.dupN = 1; y.grid = 0; y.zN = 0; y.z2N = 0; y.flyN = 0;
+                        pt(y, y.ph, t); ax = o[0]; ay = o[1];
+                        if (y.phs > 0.0005) { double u2 = y.ph + y.phs; u2 -= std::floor(u2); pt(y, u2, t); ay = o[1]; }
+                        y.dupN = s0; y.grid = s1; y.zN = s2; y.z2N = s3; y.flyN = s4; cpy = true;
+                    }
                     on = true;
                 }
                 if (on) {
@@ -490,6 +499,7 @@ public:
                     y.jg += ((y.hide ? 0 : 1) - y.jg) * 0.03;
                     const double ge = ecv == 1 ? std::sqrt(y.genv) : ecv == 2 ? y.genv * y.genv : y.genv;
                     const double g = y.lvl * master * y.fade * ge * y.jg; x *= g; yy *= g;
+                    if (cpy) { ax *= g; ay *= g; if (!(ax > -8 && ax < 8)) ax = 0; if (!(ay > -8 && ay < 8)) ay = 0; }
                     if (y.mkOn) { const int q = ((int)(y.ph * 256)) & 255; y.mk[q * 2] = (float)x; y.mk[q * 2 + 1] = (float)yy; }
                     const int ms = tm[l];
                     if (ms >= 0) {
@@ -507,10 +517,11 @@ public:
                     if (!(x > -8 && x < 8)) x = 0;
                     if (!(yy > -8 && yy < 8)) yy = 0;
                     if (y.sm < 1) { y.sx += (x - y.sx) * y.sm; y.sy += (yy - y.sy) * y.sm; x = y.sx; yy = y.sy; }
+                    if (cpy) { if (bl >= 3 && (y.hide || (y.mkOn && !y.mkShow))) { ax = x; ay = yy; } else if (y.sm < 1) { y.ax += (ax - y.ax) * y.sm; y.ay += (ay - y.ay) * y.sm; ax = y.ax; ay = y.ay; } }
                 }
                 const int v = l * 3 * VB + vi;
                 vizBuf[v] = (float)x; vizBuf[v + VB] = (float)yy; vizBuf[v + 2 * VB] = (float)bl;
-                if ((y.act && y.onn) || xin) { sl += x; sr2 += yy; }
+                if ((y.act && y.onn) || xin) { sl += x; sr2 += yy; if (cpy) { dl += ax - x; dr += ay - yy; } }
             }
             if (fbA > 0) { sl += fbA * fbx; sr2 += fbA * fby; }
             if (stm != 0) {
@@ -529,6 +540,7 @@ public:
             if (og != 1) { sl *= og; sr2 *= og; }
             sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2;
             vizBuf[12 * VB + vi] = (float)sl; vizBuf[13 * VB + vi] = (float)sr2;
+            if (dl != 0 || dr != 0) { sl += dl; sr2 += dr; sl = sl > 1 ? 1 : sl < -1 ? -1 : sl; sr2 = sr2 > 1 ? 1 : sr2 < -1 ? -1 : sr2; }
             // Sound (global 539): 0 the shapes, 1 the input, 2 both (input at Input level, 584); the scope shows the shapes
             // Shape level (585): how loud the shapes are, without changing their size on the scope
             if (mon != 0 || slv != 1) {
@@ -572,6 +584,16 @@ private:
                 if (ln.i == 2) v = v >= 0.5 ? 1 : 0; else if (ln.i == 1) v = jsRound(v);
                 T[ln.a] = (float)v; if (ln.i) { Q[ln.a] = (float)v; P[ln.a] = (float)v; }
             }
+            // with the arpeggiator on, every timeline note sounding now is one of its keys (in the order they started)
+            const int had = ntk; ntk = 0;
+            if (P[501] >= 0.5) for (int l = 0; l < NL; l++) {
+                const std::vector<double>& nt = sg.notes[l];
+                for (int j = 0; j < (int)nt.size(); j += 3) if (nt[j] <= b && b < nt[j] + nt[j + 1] && findIn(tkeys, ntk, nt[j + 2]) < 0 && ntk < 32) {
+                    int q = ntk; while (q > 0 && tks[q - 1] > nt[j]) { tkeys[q] = tkeys[q - 1]; tks[q] = tks[q - 1]; q--; }
+                    tkeys[q] = nt[j + 2]; tks[q] = nt[j]; ntk++;
+                }
+            }
+            if (!had && ntk && !nkeys) { arpFresh = true; arpStep = -1000000000; }
             for (int l = 0; l < NL; l++) {
                 Layer& y = L[l]; const std::vector<Pin>& pl = pins[l]; const std::vector<double>& nt = sg.notes[l];
                 int idx = -1; double bt = -1;
@@ -598,6 +620,7 @@ private:
                 y.pcur = -1;
                 if (y.nseq) { y.nseq = false; y.nkey = -1; y.seq = false; y.held = 0; }
             }
+            ntk = 0;
         }
         loopReset = playing && !wasPlaying;
         wasPlaying = playing;
@@ -791,10 +814,11 @@ private:
         // Voice: Tempo lock (522), Master rate (521), Harmonic (517), Octave (516), Tune in cents (515)
         const double f0 = P[522] >= 0.5 ? (double)P[1] / 60 * (double)P[523] : (double)P[b + 1];
         const double pm = (double)P[521] * jsRound(P[517]) * std::pow(2.0, jsRound(P[516]) + (double)P[515] / 1200);
-        y.inc = f0 * pm * (P[b + 18] >= 0.5 ? std::pow(2.0, ((y.seq ? y.note : gn) - 60 + P[28] * P[29]) / 12) : 1) / sr;
+        const bool viaArp = P[501] >= 0.5 && ntk > 0;   // timeline notes go through the arpeggiator when it is on
+        y.inc = f0 * pm * (P[b + 18] >= 0.5 ? std::pow(2.0, ((y.seq && !viaArp ? y.note : gn) - 60 + P[28] * P[29]) / 12) : 1) / sr;
         // pitch envelope: each note starts Pitch drop semitones away (98) and glides home over Pitch time (99)
         y.kp = std::exp(-4 / (sr * std::max(0.001, (double)P[b + 99])));
-        y.gt = y.seq ? y.held : P[501] >= 0.5 ? arpGate : P[6] >= 0.5 ? (held > 0 ? 1 : 0) : 1;
+        y.gt = y.seq && !viaArp ? y.held : P[501] >= 0.5 ? arpGate : P[6] >= 0.5 ? (held > 0 ? 1 : 0) : 1;
         y.ka = 1 / (std::max(0.0005, (double)P[b + 77]) * sr); y.kd = 1 - std::exp(-4 / (sr * std::max(0.002, (double)P[b + 78])));
         y.kr = 1 - std::exp(-4 / (sr * std::max(0.002, (double)P[b + 80]))); y.sus = P[b + 79];
         y.lvl = (double)P[b] * (y.seq ? 1 : 1 - (double)P[519] * (1 - vel)); y.phs = P[b + 2] / 360.0; y.gin = P[b + 19]; y.swap = P[b + 76] >= 0.5 ? 1 : 0;

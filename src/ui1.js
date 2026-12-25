@@ -104,6 +104,7 @@
   P(535, 'scope.depthShade', 'Far side dim', 0, 1, 0, { pct: 1, short: 'Depth darkness' });
   P(539, 'out.sound', 'Sound', 0, 2, 0, { disc: 1, dec: 0, short: 'Sound' });
   P(584, 'out.inputLevel', 'Input level', 0.01, 4, 1, { pct: 1, short: 'Input level' });
+  P(586, 'out.copySound', 'Copies sound', 0, 1, 0, { disc: 1, dec: 0, short: 'Copies sound' });
   P(585, 'out.shapeLevel', 'Shape level', 0.01, 1, 1, { pct: 1, short: 'Shape level' });
   P(536, 'out.oversampling', 'Oversampling', 0, 2, 0, { disc: 1, dec: 0, short: 'Oversampling' });
   P(537, 'scope.dimLowPass', 'Far side dim low-pass', 1, 20000, 20000, { unit: ' Hz', log: 1, dec: 0, short: 'Dim low-pass' });
@@ -231,7 +232,7 @@
     return {
       v: 2, params: p, custom: {}, lanes: [], midi: {}, user: [], chain: { loop: true, withPlay: false, steps: [] }, preset: '', loop: { on: false, a: 0, b: 4 }, bars: 16, lfos: modList(), sel: 0, view: 'quad', tab: 'layer', rate: 48000,
       layers: [{ shape: 'Lissajous 3:2' }, { shape: 'Rose' }, { shape: 'Cube' }, { shape: 'Spiral' }].map(function (L) { L.script = SCRIPT0; L.sliders = []; L.mod = false; L.notes = []; L.fxpins = []; L.pins = []; L.stack = []; L.stackMode = 'par'; L.stackBeats = 4; L.adds = []; L.grid = ['', '', '', '', '', '', '', '']; L.text = { str: 'VEKTUR SONIC', font: 'Vector', depth: 0 }; return L; }),
-      ui: { theme: 'phosphor', code: false, controls: true, timeline: true, keys: false, fs: false, hide: false, opacity: 60, link: true, monitor: true, tlFull: false, draw: true, tlZoom: 1, saver: false, awake: false, tlTool: 'pen', tlSnap: 0.5, tlLaneH: 104, tlShape: false, tlVeil: 55, loopGrid: 1 }
+      ui: { theme: 'phosphor', code: false, controls: true, timeline: true, keys: false, fs: false, hide: false, opacity: 60, link: true, monitor: true, tlFull: false, draw: true, tlZoom: 1, saver: false, awake: false, tlTool: 'pen', tlSnap: 0.5, tlLaneH: 104, tlShape: false, tlVeil: 55, loopGrid: 1, fNotes: [false, false, false, false] }
     };
   }
   function cleanVals(v) { var o = {}, k; if (v && typeof v === 'object') for (k in v) if (typeof v[k] === 'number' && isFinite(v[k])) o[k] = v[k]; return o; }
@@ -291,6 +292,7 @@
     if (TL_TOOLS.indexOf(d.ui.tlTool) < 0) d.ui.tlTool = d.ui.draw ? 'pen' : 'point';
     if (TL_SNAPS.map(function (x) { return x[0]; }).indexOf(d.ui.tlSnap) < 0) d.ui.tlSnap = 0.5;
     if ([1, 0.5, 0.25].indexOf(d.ui.loopGrid) < 0) d.ui.loopGrid = 1;
+    d.ui.fNotes = [0, 1, 2, 3].map(function (i) { return !!(Array.isArray(d.ui.fNotes) && d.ui.fNotes[i]); });
     d.ui.tlLaneH = clamp(d.ui.tlLaneH, 56, 360); d.ui.tlVeil = clamp(d.ui.tlVeil, 0, 95);
     return d;
   }

@@ -369,3 +369,12 @@ body:has(#bot.full.see) #tiles { visibility: hidden; }
 .tl-gut button:last-child { flex: 1; }
 .barsgo { position: fixed; z-index: 30; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; background: var(--panel, #0E1712); border: 1px solid var(--acc); border-radius: 8px; box-shadow: 0 6px 24px rgba(0, 0, 0, .5); }
 .barsgo input { width: 64px; min-height: 34px; }
+
+/* piano roll: the selection box, and handles on the edges of selected or hovered notes */
+.rl-marq { position: absolute; z-index: 3; border: 1px dashed #FFFFFF; background: rgba(255, 255, 255, .1); pointer-events: none; }
+.rl-area.t-select { cursor: default; }
+.pn.sel::before, .pn.sel::after, .pn.hov::before, .pn.hov::after { content: ''; position: absolute; top: 2px; bottom: 2px; width: 3px; border-radius: 2px; background: rgba(0, 0, 0, .55); }
+.pn.sel::before, .pn.hov::before { left: 2px; }
+.pn.sel::after, .pn.hov::after { right: 2px; }
+.pn.hov { filter: brightness(1.15); }
+.pn.sel::after, .pn.hov::after { right: -5px; width: 4px; background: #FFFFFF; }

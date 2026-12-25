@@ -181,6 +181,18 @@ send({ t: 'note', on: 1, n: 48 }); send({ t: 'note', on: 1, n: 55 }); send({ t: 
 send({ t: 'note', on: 1, n: 62 }); run('arp latch: new chord replaces', 200); send({ t: 'allNotesOff' });
 fresh(); send({ t: 'all', buf: base({ 75: 5, 76: 1, 77: 3, 78: 0.8, 79: 6, 80: 1, 81: 4, 82: 0.5, 500: 0.7, 28: -0.4 }) }); send({ t: 'tab', l: 0, buf: table('Cube', 512), n: 512 });
 run('mod wheel and pitch bend routes, audio react off', 200);
+// timeline notes through the arpeggiator: a chord on layer 1 and a note on layer 2, several patterns
+for (const [mode, rate, oct] of [[0, 2, 1], [2, 5, 2], [6, 3, 1], [5, 2, 3]]) {
+  fresh(); send({ t: 'all', buf: base({ 501: 1, 502: mode, 503: rate, 504: oct, 506: 0.6, 512: 1, 177: 0.002, 178: 0.05, 179: 0.6, 180: 0.03, 297: 1 }) });
+  send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 }); send({ t: 'tab', l: 1, buf: table('Heart', 256), n: 256 });
+  send({ t: 'song', bars: 16, loopOn: true, loopA: 0, loopB: 1, lanes: [], notes: [[0, 2, 60, 0.5, 1.5, 64, 1, 2, 67], [2, 2, 55], [], []] }); send({ t: 'play', on: 1, pos: 0 });
+  run('timeline notes through the arpeggiator, mode ' + mode, 500);
+}
+// copies keep the level: Duplicate (each layout), against Copies sound as drawn
+for (const [p1, p2, p3, keep] of [[0.2, 0.1, 0.8, 0], [0.5, 0.4, 0.6, 0], [0.3, 0.8, 0.7, 0], [0.3, 0.1, 0.8, 1]]) {
+  fresh(); send({ t: 'all', buf: base({ 586: keep, 120: 1, 121: 1, 122: p1, 123: p2, 124: p3, 110: 0.9, 111: 0.9, 112: 0.9 }) }); send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 });
+  run('copies ' + (keep ? 'as drawn' : 'keep level') + ' ' + p1 + '/' + p2, 200);
+}
 // Sound: shapes, input, or both
 for (const [mon, lvl, slv] of [[1, 1, 1], [2, 0.6, 1], [2, 3.5, 0.25], [0, 1, 0.4]]) {
   fresh(); send({ t: 'all', buf: base({ 539: mon, 584: lvl, 585: slv, 21: 0, 572: 2, 573: 0.5, 67: 1, 68: 0.15, 99: 0.15, 69: 200, 70: 2500 }) }); send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 });

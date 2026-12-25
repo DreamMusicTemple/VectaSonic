@@ -32,11 +32,11 @@
     el.addEventListener('pointerup', function () { if (hit) { hit = false; setTimeout(function () { fn(pre); }, 0); } });
   }
   function zeroOf(a, zn) { var p = PARAMS[a]; return zn !== undefined ? fromNorm(p, zn) : clamp(0, p.min, p.max); }
-  function slider(a, label, grp, f, zn) {
+  function slider(a, label, grp, f, zn, snapFn) {
     var p = PARAMS[a], inp = h('input', { type: 'range', min: 0, max: 1000, step: 1, id: 'p' + a + grp }), val = h('span', { class: 'val' });
     var row = h('label', { class: 'row' }, h('span', { class: 'lab', title: String(label || p.short).replace(/_/g, ' '), text: String(label || p.short).replace(/_/g, ' ') }), inp, val);
     var upd = function () { inp.value = Math.round(toNorm(p, gp(a)) * 1000); val.textContent = f ? f(gp(a)) : fmt(p, gp(a)); row.classList.toggle('auto', laneOf(a) >= 0); };
-    inp.addEventListener('input', function () { setParam(a, fromNorm(p, inp.value / 1000)); });
+    inp.addEventListener('input', function () { var v = fromNorm(p, inp.value / 1000); setParam(a, snapFn ? snapFn(v) : v); });
     dblTap(row, function (pre) { var z = zeroOf(a, zn); setParam(a, Math.abs(pre - z) < 1e-6 ? p.def : z); }, function () { return gp(a); });
     attachMenu(row, a); bind(a, upd, grp); upd();
     return row;
@@ -299,7 +299,7 @@
       h('div', { class: 'trio' }, btn(L.shape + '  ›', openLib, 'grow src'), btn(L.mod && L.shape !== 'Script' ? 'Script on' : 'Scripts', openScripts, '', L.mod && L.shape !== 'Script' ? true : undefined), L.shape === 'Script' ? btn('Edit code', function () { S.ui.code = true; save(); refreshAll(); }) : null),
       h('div', { class: 'srcx' }, srcExtra(L, S.sel)),
       addsBlock(S.sel),
-      slider(b, 'Level', 'insp'), slider(b + 1, 'Frequency', 'insp'), slider(b + 2, 'Phase', 'insp'), slider(b + 3, 'Points', 'insp'),
+      slider(b, 'Level', 'insp'), freqRow(S.sel), slider(b + 2, 'Phase', 'insp'), slider(b + 3, 'Points', 'insp'),
       layerReact(S.sel),
       sec('Translate'), trio(4), sec('Rotate'), trio(7),
       sec('Scale', btn(S.ui.link ? 'Linked' : 'Separate', function () { S.ui.link = !S.ui.link; save(); buildInsp(); }, 'mini', S.ui.link)), trio(10, linked),
@@ -323,6 +323,25 @@
       gp(539) >= 0.5 ? slider(584, inName === 'Microphone' ? 'Mic level' : 'Input level', 'insp') : null,
       note('Shape level and ' + (fx ? 'Input' : 'Mic') + ' level change only what you hear: the shapes keep their size on the scope. (The layer Level slider changes both.)'),
       gp(539) >= 0.5 && !fx ? note('Use headphones while you hear the microphone: through the speaker it picks itself up and can howl. There is a short delay on the microphone sound.') : null);
+  }
+  /* Frequency with Notes: snaps to the notes of the western scale (equal temperament, A = 440 Hz) and shows the note */
+  var NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
+  function hzNote(f) { return Math.round(69 + 12 * Math.log2(f / 440)); }
+  function noteHz(n) { return 440 * Math.pow(2, (n - 69) / 12); }
+  function hzLabel(f) { var n = hzNote(f); return NOTE_NAMES[((n % 12) + 12) % 12] + (Math.floor(n / 12) - 1); }
+  function freqRow(l) {
+    if (!Array.isArray(S.ui.fNotes)) S.ui.fNotes = [false, false, false, false];
+    var a = LB(l) + 1, on = !!S.ui.fNotes[l], p = PARAMS[a];
+    var snap = function (v) { return clamp(noteHz(hzNote(v)), p.min, p.max); };
+    var fm = function (v) { var near = Math.abs(1200 * Math.log2(v / noteHz(hzNote(v)))) < 1; return (near ? hzLabel(v) + ' · ' : '≈' + hzLabel(v) + ' · ') + (v < 100 ? v.toFixed(2) : v.toFixed(1)) + ' Hz'; };
+    var b = btn('Notes', function () {
+      S.ui.fNotes[l] = !on; if (!on) setParam(a, snap(gp(a)));
+      save(); buildInsp();
+    }, 'mini', on);
+    b.setAttribute('aria-pressed', on ? 'true' : 'false'); b.setAttribute('aria-label', 'Snap Frequency to musical notes');
+    var row = slider(a, 'Frequency', 'insp', on ? fm : undefined, undefined, on ? snap : undefined);
+    row.append(b);
+    return row;
   }
   function layerReact(l) {
     var q = 572 + l * 3, band = Math.round(gp(q));
@@ -414,11 +433,12 @@
       slider(531, 'DC offset X', 'insp'), slider(532, 'DC offset Y', 'insp'),
       slider(534, 'Smoothing', 'insp'),
       slider(533, 'Gain', 'insp', function (v) { return '× ' + v.toFixed(2); }),
+      h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Copies' }), pick(586, 'oCopies', 'How copies sound', [[0, 'Keep the level (sound as one shape)'], [1, 'Sound as drawn (quieter)']])),
       slider(535, 'Far side dim', 'insp'),
       slider(537, 'Dim low-pass', 'insp', function (v) { return v >= 19999 ? 'Off' : Math.round(v) + ' Hz'; }),
       slider(538, 'Dim high-pass', 'insp', function (v) { return v < 0.5 ? 'Off' : Math.round(v) + ' Hz'; }),
       h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Oversampling' }), pick(536, 'oOver', 'Oversampling', [[0, 'Off'], [1, '2×'], [2, '4×']])),
-      note('Feedback sends the output back into itself through a high-pass and a low-pass filter, for trails and echoes in the picture. Rotate turns the whole output. Clip level limits it, hard or (with Soft clipping) with a rounded edge. DC offset moves the picture. Smoothing softens sharp corners and harsh highs. Far side dim draws the far side of 3D shapes dimmer on the scope; its low-pass smooths the dimming and its high-pass dims only where the depth changes quickly. Oversampling reads each shape 2 or 4 times per sample and averages, for cleaner sharp corners and jumps at high pitches, at 2 or 4 times the drawing work.'));
+      note('Feedback sends the output back into itself through a high-pass and a low-pass filter, for trails and echoes in the picture. Rotate turns the whole output. Clip level limits it, hard or (with Soft clipping) with a rounded edge. DC offset moves the picture. Smoothing softens sharp corners and harsh highs. Copies: with Duplicate, Grid, Zoom, Spin zoom or Fly-through, the picture shows the copies while the sound stays one shape at full level (Keep the level), or sounds as drawn, smaller and quieter. Far side dim draws the far side of 3D shapes dimmer on the scope; its low-pass smooths the dimming and its high-pass dims only where the depth changes quickly. Oversampling reads each shape 2 or 4 times per sample and averages, for cleaner sharp corners and jumps at high pitches, at 2 or 4 times the drawing work.'));
   }
   /* Global > Arpeggiator */
   var ARPMODES = ['Up', 'Down', 'Up and down', 'Down and up', 'Up and down, ends twice', 'Random', 'As played', 'Converge (outside in)', 'Diverge (inside out)', 'Low note between each', 'High note between each'];
@@ -1204,7 +1224,7 @@
   var RL = { tool: 'draw', snap: 0.25, sel: -1, bw: 200 }, LO = 36, HI = 96, RH = 18, rollEl = h('div', { id: 'roll', hidden: true });
   document.body.append(rollEl);
   function noteName(n) { return ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'][n % 12] + (Math.floor(n / 12) - 1); }
-  function openRoll(l) { if (l !== undefined && l !== S.sel) { S.sel = l; save(); refreshAll(); } RL.sel = -1; rollEl.hidden = false; buildRoll(true); }
+  function openRoll(l) { if (l !== undefined && l !== S.sel) { S.sel = l; save(); refreshAll(); } RL.sels = []; rollEl.hidden = false; buildRoll(true); }
   function buildRoll(centre) {
     syncBars();
     var l = S.sel, L = S.layers[l], hue = gp(LB(l) + 13), pb = RL.bw / 4, W = RL.bw * BARS, H = (HI - LO + 1) * RH, i;
@@ -1212,10 +1232,30 @@
     var again = function () { buildRoll(); };
     /* after a note edit: save, and bring the timeline and inspector up to date once editing pauses (not on every note) */
     var sync = function () { save(); clearTimeout(RL.sideT); RL.sideT = setTimeout(function () { buildTimeline(); buildInsp(); }, 700); };
-    var countEl = h('span', { class: 'mono dim' }), delBtn = btn('Delete note', function () { if (RL.sel < 0) return; L.notes.splice(RL.sel, 1); RL.sel = -1; sync(); draw(); }, 'mini');
-    var clearBtn = btn('Clear notes', function () { confirmBox('Clear all notes on layer ' + (l + 1) + '?', 'This removes every note in this layer\'s piano roll. It cannot be undone.', 'Clear notes', function () { L.notes = []; RL.sel = -1; sync(); draw(); }); }, 'mini');
-    var head = function () { countEl.textContent = L.notes.length + ' note' + (L.notes.length === 1 ? '' : 's'); delBtn.hidden = !(RL.sel >= 0 && L.notes[RL.sel]); clearBtn.hidden = !L.notes.length; };
-    var notesEl = h('div', { class: 'rl-notes' }), area = h('div', { class: 'rl-area' + (RL.tool === 'scroll' ? ' pan' : '') });
+    /* the selection: any number of notes (RL.sels holds the note objects) */
+    if (!RL.sels) RL.sels = [];
+    RL.sels = RL.sels.filter(function (nt) { return L.notes.indexOf(nt) >= 0; });
+    var isSel = function (nt) { return RL.sels.indexOf(nt) >= 0; };
+    var countEl = h('span', { class: 'mono dim' });
+    var delSel = function () { if (!RL.sels.length) return; L.notes = L.notes.filter(function (nt) { return !isSel(nt); }); RL.sels = []; sync(); draw(); };
+    /* Duplicate: copies of the selected notes straight after them (by the selection's length, on the grid) */
+    var dupSel = function () {
+      if (!RL.sels.length) return; var sn = RL.snap, a = Infinity, b = -Infinity;
+      RL.sels.forEach(function (nt) { a = Math.min(a, nt.t); b = Math.max(b, nt.t + nt.d); });
+      var off = Math.max(sn, Math.ceil((b - a) / sn) * sn); if (b + off > BEATS) off = Math.max(0, BEATS - b);
+      if (off <= 0) return;
+      var copies = RL.sels.map(function (nt) { return { t: nt.t + off, d: nt.d, n: nt.n }; });
+      copies.forEach(function (c) { L.notes.push(c); }); RL.sels = copies; sync(); draw();
+    };
+    var allSel = function () { RL.sels = L.notes.slice(); draw(); };
+    var delBtn = btn('Delete', delSel, 'mini'), dupBtn = btn('Duplicate', dupSel, 'mini'), allBtn = btn('Select all', allSel, 'mini');
+    var clearBtn = btn('Clear notes', function () { confirmBox('Clear all notes on layer ' + (l + 1) + '?', 'This removes every note in this layer\'s piano roll. Undo can bring them back.', 'Clear notes', function () { L.notes = []; RL.sels = []; sync(); draw(); }); }, 'mini');
+    var head = function () {
+      var n = RL.sels.length;
+      countEl.textContent = L.notes.length + ' note' + (L.notes.length === 1 ? '' : 's') + (n ? ' · ' + n + ' selected' : '');
+      delBtn.hidden = dupBtn.hidden = !n; delBtn.textContent = n > 1 ? 'Delete ' + n : 'Delete'; clearBtn.hidden = !L.notes.length; allBtn.hidden = !L.notes.length || n === L.notes.length;
+    };
+    var notesEl = h('div', { class: 'rl-notes' }), area = h('div', { class: 'rl-area t-' + RL.tool + (RL.tool === 'scroll' ? ' pan' : '') });
     area.style.cssText = 'width:' + W + 'px;height:' + H + 'px;background-size:' + pb + 'px 100%,' + RL.bw + 'px 100%';
     var rows = h('div', { class: 'rl-rows' }), keys = h('div', { class: 'rl-keys' });
     for (i = HI; i >= LO; i--) (function (n) {
@@ -1226,45 +1266,108 @@
       ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (ev) { k.addEventListener(ev, function () { noteOff(n); }); });
       keys.append(k);
     })(i);
-    var place = function (d, nt, k) { d.className = 'pn' + (k === RL.sel ? ' sel' : ''); d.style.cssText = 'left:' + nt.t * pb + 'px;top:' + (HI - nt.n) * RH + 'px;width:' + Math.max(4, nt.d * pb - 1) + 'px;background:hsl(' + hue + ',85%,' + (k === RL.sel ? 80 : 58) + '%)'; };
+    var hov = null;
+    var place = function (d, nt) { var sel = isSel(nt); d.className = 'pn' + (sel ? ' sel' : '') + (hov === nt ? ' hov' : ''); d.style.cssText = 'left:' + nt.t * pb + 'px;top:' + (HI - nt.n) * RH + 'px;width:' + Math.max(4, nt.d * pb - 1) + 'px;background:hsl(' + hue + ',85%,' + (sel ? 80 : 58) + '%)'; };
     /* all notes: reuses the existing note elements, adding or removing only the difference */
     var draw = function () {
       var els = notesEl.children, k;
       while (els.length > L.notes.length) notesEl.removeChild(notesEl.lastChild);
-      for (k = 0; k < L.notes.length; k++) { var d = els[k] || notesEl.appendChild(h('div', { class: 'pn' })); place(d, L.notes[k], k); }
+      for (k = 0; k < L.notes.length; k++) { var d = els[k] || notesEl.appendChild(h('div', { class: 'pn' })); place(d, L.notes[k]); }
       head();
     };
-    /* one note being drawn, moved or stretched */
-    var drawOne = function (nt) { var k = L.notes.indexOf(nt); if (k >= 0 && notesEl.children[k]) place(notesEl.children[k], nt, k); };
-    var at = function (e) { var r = area.getBoundingClientRect(); return { b: clamp((e.clientX - r.left) / pb, 0, BEATS - 0.001), n: clamp(HI - Math.floor((e.clientY - r.top) / RH), LO, HI) }; };
-    var hit = function (q) { for (var k = L.notes.length - 1; k >= 0; k--) { var nt = L.notes[k]; if (nt.n === q.n && q.b >= nt.t && q.b < nt.t + nt.d) return k; } return -1; };
+    var drawMany = function (list) { list.forEach(function (nt) { var k = L.notes.indexOf(nt); if (k >= 0 && notesEl.children[k]) place(notesEl.children[k], nt); }); };
+    var at = function (e) { var r = area.getBoundingClientRect(); return { b: clamp((e.clientX - r.left) / pb, 0, BEATS - 0.001), n: clamp(HI - Math.floor((e.clientY - r.top) / RH), LO, HI), x: e.clientX - r.left, y: e.clientY - r.top }; };
+    /* a note under the pointer; just past a note's end (8 px) still counts, as its resize handle, so short notes can be stretched */
+    var hit = function (q) {
+      for (var k = L.notes.length - 1; k >= 0; k--) { var nt = L.notes[k]; if (nt.n === q.n && q.b >= nt.t && q.b < nt.t + nt.d) return k; }
+      for (k = L.notes.length - 1; k >= 0; k--) { nt = L.notes[k]; var ex = (nt.t + nt.d) * pb; if (nt.n === q.n && q.x >= ex && q.x < ex + 8) return k; }
+      return -1;
+    };
+    /* which part of a note the pointer is on: the right edge (the last 6 px, or past the end), the left edge (wide notes), or the body */
+    var part = function (nt, q) { var w = nt.d * pb, x0 = nt.t * pb, x1 = x0 + w; if (q.x >= x1 - Math.min(6, w / 3)) return 'right'; if (w > 24 && q.x - x0 < 6) return 'left'; return 'move'; };
+    var marq = h('div', { class: 'rl-marq', hidden: true });
     var drag = null;
     area.addEventListener('pointerdown', function (e) {
       if (RL.tool === 'scroll') return;
-      var q = at(e), k = hit(q), sn = RL.snap;
+      var q = at(e), k = hit(q), sn = RL.snap, add = e.shiftKey || e.metaKey || e.ctrlKey;
       try { area.setPointerCapture(e.pointerId); } catch (x) { /* fine */ }
-      if (RL.tool === 'erase') { if (k >= 0) { L.notes.splice(k, 1); RL.sel = -1; draw(); } drag = { erase: 1 }; return; }
+      if (RL.tool === 'erase') { if (k >= 0) { L.notes.splice(k, 1); RL.sels = []; draw(); } drag = { erase: 1 }; return; }
       /* a double tap on a note deletes it, whichever tool is chosen */
       var now = Date.now();
-      if (k >= 0 && RL.tap && RL.tap.nt === L.notes[k] && now - RL.tap.at < 400) { L.notes.splice(k, 1); RL.sel = -1; RL.tap = null; drag = { none: 1 }; sync(); draw(); return; }
+      if (k >= 0 && RL.tap && RL.tap.nt === L.notes[k] && now - RL.tap.at < 400) { var dn = L.notes[k]; L.notes.splice(k, 1); RL.sels = RL.sels.filter(function (x) { return x !== dn; }); RL.tap = null; drag = { none: 1 }; sync(); draw(); return; }
       RL.tap = k >= 0 ? { nt: L.notes[k], at: now } : null;
-      if (k < 0 && RL.tool === 'draw') {
-        var nt = { t: Math.floor(q.b / sn) * sn, d: sn, n: q.n };
-        L.notes.push(nt); RL.sel = L.notes.length - 1; drag = { nt: nt, mode: 'size', aud: q.n }; noteOn(q.n); draw(); return;
+      if (k < 0) {
+        if (RL.tool === 'draw' && !add) {
+          var nt = { t: Math.floor(q.b / sn) * sn, d: sn, n: q.n };
+          L.notes.push(nt); RL.sels = [nt]; drag = { group: [{ nt: nt, t: nt.t, d: nt.d, n: nt.n }], mode: 'right', b0: nt.t + sn, n0: q.n, aud: q.n, made: 1 }; noteOn(q.n); draw(); return;
+        }
+        /* Select tool (or Shift in Draw): drag a box to select the notes it touches */
+        drag = { marq: 1, b0: q.b, n0: q.n, x0: q.x, y0: q.y, base: add ? RL.sels.slice() : [] };
+        if (!add) RL.sels = [];
+        marq.hidden = false; marq.style.cssText = 'left:' + q.x + 'px;top:' + q.y + 'px;width:0;height:0'; draw(); return;
       }
-      RL.sel = k;
-      if (k >= 0) { var o = L.notes[k]; drag = { nt: o, mode: (o.t + o.d - q.b) * pb < 10 && o.d * pb > 14 ? 'size' : 'move', b0: q.b, n0: q.n, ot: o.t, on: o.n }; } else drag = { none: 1 };
+      var o = L.notes[k];
+      if (add) { if (isSel(o)) RL.sels = RL.sels.filter(function (x) { return x !== o; }); else RL.sels.push(o); drag = { none: 1 }; draw(); return; }
+      if (!isSel(o)) RL.sels = [o];
+      var mode = part(o, q);
+      drag = { mode: mode, b0: q.b, n0: q.n, group: RL.sels.map(function (nt) { return { nt: nt, t: nt.t, d: nt.d, n: nt.n }; }) };
       draw();
     });
     area.addEventListener('pointermove', function (e) {
-      if (!drag || drag.none) return;
-      var q = at(e), sn = RL.snap, nt = drag.nt;
-      if (drag.erase) { var k = hit(q); if (k >= 0) { L.notes.splice(k, 1); draw(); } return; }
-      if (drag.mode === 'size') nt.d = Math.max(sn, Math.ceil((q.b - nt.t) / sn) * sn);
-      else { nt.t = clamp(Math.round((drag.ot + q.b - drag.b0) / sn) * sn, 0, BEATS - nt.d); nt.n = clamp(drag.on + q.n - drag.n0, LO, HI); }
-      nt.d = Math.min(nt.d, BEATS - nt.t); drawOne(nt);
+      var q = at(e);
+      if (!drag) {
+        /* with a mouse: show what a press would do here */
+        if (e.pointerType !== 'mouse' || e.buttons) return;
+        var k = hit(q), nh = k >= 0 ? L.notes[k] : null, cur = '';
+        if (nh) { var pt2 = part(nh, q); cur = pt2 === 'move' ? 'move' : 'ew-resize'; }
+        area.style.cursor = cur;
+        if (nh !== hov) { var was = hov; hov = nh; drawMany([was, nh].filter(Boolean)); }
+        return;
+      }
+      if (drag.none) return;
+      var sn = RL.snap, G = drag.group;
+      if (drag.erase) { var ke = hit(q); if (ke >= 0) { L.notes.splice(ke, 1); draw(); } return; }
+      if (drag.marq) {
+        var x0 = Math.min(drag.x0, q.x), y0 = Math.min(drag.y0, q.y), x1 = Math.max(drag.x0, q.x), y1 = Math.max(drag.y0, q.y);
+        marq.style.cssText = 'left:' + x0 + 'px;top:' + y0 + 'px;width:' + (x1 - x0) + 'px;height:' + (y1 - y0) + 'px';
+        var b0 = x0 / pb, b1 = x1 / pb, nTop = HI - Math.floor(y0 / RH), nBot = HI - Math.floor(y1 / RH);
+        RL.sels = drag.base.slice();
+        L.notes.forEach(function (nt) { if (nt.t < b1 && nt.t + nt.d > b0 && nt.n <= nTop && nt.n >= nBot && !isSel(nt)) RL.sels.push(nt); });
+        draw(); return;
+      }
+      var db = Math.round((q.b - drag.b0) / sn) * sn;
+      if (drag.mode === 'move') {
+        /* the whole selection moves together, kept inside the timeline and the keyboard */
+        var dn = q.n - drag.n0, lo = Infinity, hi = -Infinity, nlo = Infinity, nhi = -Infinity;
+        G.forEach(function (g) { lo = Math.min(lo, g.t); hi = Math.max(hi, g.t + g.d); nlo = Math.min(nlo, g.n); nhi = Math.max(nhi, g.n); });
+        db = clamp(db, -lo, BEATS - hi); dn = clamp(dn, LO - nlo, HI - nhi);
+        G.forEach(function (g) { g.nt.t = g.t + db; g.nt.n = g.n + dn; });
+      } else if (drag.mode === 'right') {
+        if (drag.made) db = Math.ceil((q.b - G[0].t) / sn) * sn - G[0].d;
+        G.forEach(function (g) { g.nt.d = clamp(g.d + db, sn, BEATS - g.t); });
+      } else {
+        G.forEach(function (g) { var t = clamp(g.t + db, 0, g.t + g.d - sn); g.nt.t = t; g.nt.d = g.d - (t - g.t); });
+      }
+      drawMany(G.map(function (g) { return g.nt; }));
     });
-    ['pointerup', 'pointercancel'].forEach(function (n) { area.addEventListener(n, function () { if (!drag) return; if (drag.aud !== undefined) noteOff(drag.aud); var ed = !drag.none; drag = null; if (ed) sync(); draw(); }); });
+    ['pointerup', 'pointercancel'].forEach(function (n) { area.addEventListener(n, function () {
+      if (!drag) return; if (drag.aud !== undefined) noteOff(drag.aud);
+      if (drag.marq) marq.hidden = true;
+      var ed = !drag.none && !drag.marq; drag = null; if (ed) sync(); draw();
+    }); });
+    area.addEventListener('pointerleave', function () { if (hov && !drag) { var was = hov; hov = null; drawMany([was]); area.style.cursor = ''; } });
+    /* keyboard: Delete removes the selection, Cmd+D duplicates it, Cmd+A selects every note */
+    if (!RL.keyOn) {
+      RL.keyOn = true;
+      document.addEventListener('keydown', function (e) {
+        if (rollEl.hidden || !RL.keys) return; var t = e.target; if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+        if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); RL.keys.del(); }
+        else if ((e.metaKey || e.ctrlKey) && (e.key === 'd' || e.key === 'D')) { e.preventDefault(); RL.keys.dup(); }
+        else if ((e.metaKey || e.ctrlKey) && (e.key === 'a' || e.key === 'A')) { e.preventDefault(); RL.keys.all(); }
+      });
+    }
+    RL.keys = { del: delSel, dup: dupSel, all: allSel };
+    area.append(marq);
     area.append(rows, notesEl);
     if (S.loop.on) {
       var d1 = h('div', { class: 'rl-dim' }), d2 = h('div', { class: 'rl-dim' });
@@ -1289,11 +1392,11 @@
         btn(TL.playing ? 'Stop' : 'Play', function () { setPlaying(!TL.playing); buildTop(); buildTimeline(); again(); }, 'mini play', TL.playing),
         loopButton(function () { buildTimeline(); again(); }),
         btn('+ Script pin', function () { addPin(l, TL.playing ? Math.floor(TL.beat) : S.loop.on ? S.loop.a * 4 : 0, again); }, 'mini'),
-        delBtn,
+        allBtn, dupBtn, delBtn,
         clearBtn,
         h('span', { class: 'grow' }), countEl,
         btn('Close', function () { rollEl.hidden = true; PIN.l = -1; PIN.i = -1; pinPreviewEnd(); buildTimeline(); }, 'mini')),
-      h('p', { class: 'note rl-note', text: 'Notes play when the timeline plays, and the layer sounds only during its notes. Each layer plays one note at a time. Drag across the bar numbers to loop a section. The strip under the bar numbers holds script pins: tap it to add one, drag to move, double-tap to change. On a touch screen, choose Scroll to move around.' }),
+      h('p', { class: 'note rl-note', text: 'Select: drag a box to select notes (Shift adds), drag a selected note to move them all, drag a note\'s right edge to stretch them (left edge: move the start). Duplicate and Delete work on the selection (Cmd+D, Delete, Cmd+A for all). Notes play when the timeline plays, and the layer sounds only during its notes; with the arpeggiator on, the timeline\'s notes play through it. Each layer plays one note at a time. Drag across the bar numbers to loop a section. The strip under the bar numbers holds script pins: tap it to add one, drag to move, double-tap to change. On a touch screen, choose Scroll to move around.' }),
       scroll, pinPanel(again));
     draw();
     scroll.scrollLeft = centre && S.loop.on ? S.loop.a * RL.bw : sx;
@@ -1686,6 +1789,9 @@
     ['Layers on and off', ['Every layer has an On switch beside Mute and Solo, on its scope tile and in the Layer tab. Off stops the layer completely: no sound, no trace and no script work. Any combination of the four layers can be on.', 'Mute is different: a muted layer keeps drawing on its own scope but is left out of the sound. On can be automated in the timeline.', 'The Init preset starts with only layer 1 on.']],
     ['Effects', ['Each layer has eight slots. Choose an effect per slot and switch it on or off. Loading the same effect twice uses the later slot, except Spin, which adds up.', 'Auto speed: every effect has an Auto speed slider, which starts at Off. Turn it up and the effect moves by itself: its main settings travel smoothly from zero to the values you set and back again, faster as Auto speed rises. The values you set are the furthest the effect goes.', 'Stretch pulls the object apart along X, Y or Z. The middle gives way first and the ends follow, so a spiral ball opens at its waist before its poles move. Amount is how far the pull has gone, Elasticity is how much the middle leads the ends (0% stretches evenly), and Length is how long the object gets when fully stretched. Turn up Auto speed to make it pull apart and spring back by itself.', 'Four more effects: Ball wraps the flat picture over a dome, like a fisheye lens with a set radius. Grid draws the picture in every cell of a grid, from 2 x 2 to 5 x 5. Flower swells and pinches the outline in petals round the centre, and can turn. Shear leans the picture sideways or upward.', 'Jump makes the object leap between two places. It shows at its own position, vanishes, shows at the second position, vanishes, and repeats. Distance sets how far the second place is, and Axis chooses X, Y or Z. Visible for and Hidden for are locked to the tempo: 1/32, 1/16, 1/8, 1/4 or 1/2 of a bar, 1 bar, or 2, 4, 8, 16 or 32 bars. Set Hidden for to No gap to jump without disappearing.']],
     ['Effects pins', ['An effects pin switches a layer to a different set of effects at an exact moment, as a script pin switches its script. Press + Effects pin on a layer in the timeline (or tap its Effects row). The Effects tab opens with the pin\'s effects: set up all eight slots as you like and press Done. The layer then gets its own effects back, and the pin keeps what you set.', 'While the timeline plays, from each pin onward the layer uses that pin\'s effects; before the first pin it uses its own. Drag a pin to move it, tap it to see what it holds, double-tap it to edit it. Use the layer\'s effects now copies the layer\'s current effects into the pin.', 'An effect setting that also has its own automation lane follows the lane, not the pins.', 'Pin lengths: every script pin and effects pin shows how far it reaches, with a grip at its end. Drag the grip to make the pin shorter: after its end the layer goes back to its own script or effects until the next pin. Drag it all the way to the next pin to make it last until that pin again. Moving a pin keeps its length.']],
+    ['Piano roll editing', ['Draw: tap to add a note, drag to set its length. Select: drag a box over empty space to select every note it touches (Shift or Cmd adds to the selection; in Draw, hold Shift to draw a box).', 'Drag a selected note to move the whole selection, along the bars and up and down the keys. Drag a note\'s right edge (or just past its end) to stretch or shorten it, and every selected note with it; drag the left edge of a longer note to move its start.', 'Duplicate places a copy of the selection straight after it; Delete removes it (or double-tap a note). On a keyboard: Delete, Cmd+D to duplicate, Cmd+A to select all, Cmd+Z to undo.', 'With a mouse, the pointer shows what a press will do: a move cursor over a note, a resize cursor and handles at its edges.']],
+    ['Musical frequencies', ['Notes, beside a layer\'s Frequency slider, snaps the frequency to the notes of the western scale (equal temperament, A = 440 Hz) and shows the note, for example A2 · 110 Hz. Each layer has its own Notes switch.']],
+    ['Copies keep the level', ['Duplicate, Grid, Zoom, Spin zoom and Fly-through draw several smaller copies of a shape. Global > Output > Copies: Keep the level (the default) lets the picture show the copies while the sound stays one shape at full level, so adding copies does not make it quieter. Sound as drawn plays the copies as drawn, smaller and quieter.']],
     ['Undo and redo', ['Undo and Redo are at the top, left of Code (Cmd+Z and Shift+Cmd+Z on a keyboard). They step back and forward through your changes to the work: layers and shapes, effects, scripts, notes, lanes, pins, modulation and settings. A drag or a run of quick changes counts as one step. Up to 60 steps are kept while the app is open.', 'They leave the view, the open panels, the selected layer and your saved presets as they are. Text you are typing in the code editor has its own undo.']],
     ['Timeline drawing tools', ['The tools sit on the right, just above the bar numbers. Pen: draw freely; when you let go, it keeps only the points the shape needs (it stays within about 1% of your line) and joins them with smooth curves, so the movement is fluid and the points are few enough to edit. Points: tap a lane to add a point, drag a point to move it, double-tap a point to delete it; the selected point\'s curve to the next one (Ease, Linear, Hold or Curve) is chosen in the bar at the top. Curve: as Points, but each new point is a curve with two handles (shown when the point is selected): drag them to bend the curve exactly. Line: drag from where a straight line starts to where it ends. Square, Ramp and Triangle: drag across bars to draw that pattern, one step per Snap length, between the height where you started and the height where you let go. Rubber: swipe over points to remove just the ones you touch.', 'Snap places everything on 1 bar, 1/2, 1/4, 1/8, 1/16 or 1/32 bar steps (Off still uses 1/64 bar).', 'Zoom and scroll: the corner left of the bar numbers has − and + (zoom out and in, down to two bars at the closest), ◀ and ▶ (scroll back and on), and Bars: type the first and last bar you want (for example 87 to 89) and press Show, and those bars fill the view. All bars shows the whole timeline again. The bar numbers stay at the top while you scroll down through the lanes.', 'Loops: drag across the bar numbers. Next to the Loop button, choose Loop in bars, 1/2 bars or 1/4 bars to set the loop in those steps, for loops as short as a quarter of a bar.', 'Full screen (top right of the timeline) adds Track height, to make every lane taller for precise editing, and Shape, which shows the scope through the timeline while you edit; Cover sets how much the timeline covers it.']],
     ['Automation', ['Long-press or right-click any control to add a timeline lane, learn a MIDI knob, type a value or reset.', 'Tempo lane: press + Tempo lane in the timeline to draw the tempo over time. Playback, notes, pins, tempo-synced effects and scripts all speed up and slow down with it. This is for use on its own; inside a host such as AUM or GarageBand the host sets the tempo.', 'In the timeline, Draw lets you drag across a lane to draw its curve. Edit lets you tap to add keyframes, drag them, and choose Ease, Linear or Hold.', 'Each layer has its own colour block. Effect lanes take the colour of their effect. Full screen opens the whole timeline; use + Add lane on any layer.']],
@@ -1737,7 +1843,7 @@
       'That is 7 global destinations and 97 on each layer, 395 in all.']],
     ['Keys', ['Keys opens an on-screen keyboard. With a hardware keyboard connected, the keys A W S E D F T G Y H U J K play one octave. Layers with Keytrack follow the note.']],
     ['Pitch bend and mod wheel', ['Two wheels sit to the left of the on-screen keyboard. Bend moves the pitch of every layer that follows the keys, over Bend range semitones (Global), and springs back to the middle when you let go. Mod stays where you leave it.', 'A MIDI pitch-bend wheel moves Bend, and MIDI CC 1 (the mod wheel on most keyboards) moves Mod, in the app and in both plug-ins.', 'Neither wheel does anything else on its own: pick Mod wheel or Pitch bend as the source of a Route (Global > Audio react and routes) to make it move an effect setting or a layer\'s rotation or position. Routes from the wheels work with Audio react off.']],
-    ['Arpeggiator', ['Global > Arpeggiator plays the keys you hold one at a time, in time with the tempo. It drives every layer that is not playing its own piano roll. Hold keys on screen, on a MIDI keyboard or from the host.', 'Pattern: Up, Down, Up and down, Down and up, Up and down with both ends played twice, Random, As played (the order you pressed them), Converge (outside in), Diverge (inside out), and Low or High note between each.', 'Rate: 1/32 to one bar, including triplets and dotted notes. Octaves: 1 to 4, going up, down or both ways.', 'Gate: how long each note sounds. Swing: delays every second step. Repeats: plays each step 2, 3 or 4 times quickly. Rests: skips steps at random, the same ones on every pass. Steps: restarts the pattern after that many notes (0 plays the whole pattern).', 'Latch: the pattern keeps playing after you let go, until you play a new chord. Retrigger: every note restarts the envelopes; off, only the first of each group of repeats does.']],
+    ['Arpeggiator', ['Global > Arpeggiator plays the keys you hold one at a time, in time with the tempo. While the timeline plays, the notes in the piano rolls count as held keys too: a chord drawn there is played as an arpeggio, and the layers playing those notes follow it. It drives every layer that is not playing its own piano roll. Hold keys on screen, on a MIDI keyboard or from the host.', 'Pattern: Up, Down, Up and down, Down and up, Up and down with both ends played twice, Random, As played (the order you pressed them), Converge (outside in), Diverge (inside out), and Low or High note between each.', 'Rate: 1/32 to one bar, including triplets and dotted notes. Octaves: 1 to 4, going up, down or both ways.', 'Gate: how long each note sounds. Swing: delays every second step. Repeats: plays each step 2, 3 or 4 times quickly. Rests: skips steps at random, the same ones on every pass. Steps: restarts the pattern after that many notes (0 plays the whole pattern).', 'Latch: the pattern keeps playing after you let go, until you play a new chord. Retrigger: every note restarts the envelopes; off, only the first of each group of repeats does.']],
     ['Voice: glide, tuning and velocity', ['Global > Voice sets how the keyboard pitch moves and how every layer is tuned.', 'Glide slides the pitch from one note to the next over the time you set. With Glide only legato it only slides when you play a new key while still holding the last one; otherwise it jumps. Legato keeps the envelopes running when you play over a held key, so only the pitch changes.', 'Tune (cents), Octave, Harmonic (whole-number multiples of the frequency, for overtones) and Master rate change the pitch of every layer at once.', 'Velocity: how much softer key presses turn the level down. Curve: Linear, Log (the envelope opens quickly) or Exp (it opens slowly and swells).', 'Pitch from tempo: every layer\'s frequency comes from the tempo times Tempo ×, so the picture stays locked to the beat whatever the tempo.']],
     ['Output: feedback, stereo and clipping', ['Global > Output works on the final X and Y signal, after every layer is mixed.', 'Feedback sends the output back into itself through a High-pass and a Low-pass filter: low settings thicken the line, high settings leave trails and echoes. Stereo: X left and Y right (normal), Swapped, Mono, Mid and side, X only or Y only. Rotate turns the whole picture.', 'Clip level limits the signal; Soft clipping rounds the edge instead of cutting it flat. DC offset X and Y move the picture. Smoothing softens sharp corners and harsh highs. Gain sets the final level.', 'Far side dim draws the far side of 3D shapes dimmer on the scope, so depth reads at a glance. It changes the picture only, not the sound. Dim low-pass smooths the dimming; Dim high-pass dims only where the depth is changing quickly (Off at its end).', 'Oversampling (Off, 2× or 4×) draws each shape at 2 or 4 points per sample and filters the result back down, which removes much of the harsh, out-of-tune aliasing that sharp corners and jumps make at high pitches. It costs 2 or 4 times the drawing work.']],
     ['Spiral engine and Radar engine', ['Two scripts in Code > Library (Fractals, attractors and warps), each with a preset under Presets > Spirals. Scripts can now have up to 24 sliders.', 'Spiral engine: density (with Snap to whole turns), size, sharpness and its curve, morph between rings, a log spiral and a flower, 3D tilts and depth. Phase, Morph, the tilts, Rotate and the start point each have their own spin speed. Bounce draws out and back in. Size pulse swells it in time with the beat.', 'Radar engine: spokes, laps and direction, flat disc or cylinder, sharpness, bend, inner and outer length and depth, protrude (with an extra up-and-down amount), and Ratio, which bunches the drawing toward the centre or the rim. Return chooses how the beam gets back to the centre. Ring cut lifts the pen between spokes, Phase invert draws every other spoke inward, Spiral layout turns the fan into a spiral, and Tunnel invert turns the depth inside out.']]
@@ -1921,8 +2027,9 @@
   function refreshAll() { applyTheme(); syncBars(); buildTop(); buildTiles(); buildInsp(); buildCode(); buildTimeline(); layout(); }
   hooks.script = function (l) { if (l === S.sel) codeStatus(); if (S.tab === 'mod') buildInsp(); };
   hooks.midi = function () { if (S.tab === 'mod') buildInsp(); };
-  hooks.reload = refreshAll;
-  hooks.wipe = function () { thumbs = {}; PIN.l = -1; PIN.i = -1; pinPrev = { l: -1, key: '' }; RL.sel = -1; engineMsg = ''; rollEl.hidden = true; closeMenu(); };
+  /* after Undo, Redo or a new state: redraw everything, the piano roll too if it is open */
+  hooks.reload = function () { refreshAll(); if (!rollEl.hidden) buildRoll(); };
+  hooks.wipe = function () { thumbs = {}; PIN.l = -1; PIN.i = -1; pinPrev = { l: -1, key: '' }; RL.sels = []; engineMsg = ''; rollEl.hidden = true; closeMenu(); };
   hooks.input = function () { if (S.tab === 'layer') buildInsp(); };
   bind(2, function () { $('#vig').style.opacity = (gp(2) * 0.75).toFixed(2); }, 'perm');
 
