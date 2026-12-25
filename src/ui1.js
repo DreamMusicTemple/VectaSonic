@@ -104,6 +104,7 @@
   P(535, 'scope.depthShade', 'Far side dim', 0, 1, 0, { pct: 1, short: 'Depth darkness' });
   P(539, 'out.sound', 'Sound', 0, 2, 0, { disc: 1, dec: 0, short: 'Sound' });
   P(584, 'out.inputLevel', 'Input level', 0.01, 4, 1, { pct: 1, short: 'Input level' });
+  for (var al0 = 0; al0 < 4; al0++) P(587 + al0, 'layer' + (al0 + 1) + '.arpSkip', 'L' + (al0 + 1) + ' Skip arpeggiator', 0, 1, 0, { bool: 1, short: 'Skip arp', layer: al0 });
   P(586, 'out.copySound', 'Copies sound', 0, 1, 0, { disc: 1, dec: 0, short: 'Copies sound' });
   P(585, 'out.shapeLevel', 'Shape level', 0.01, 1, 1, { pct: 1, short: 'Shape level' });
   P(536, 'out.oversampling', 'Oversampling', 0, 2, 0, { disc: 1, dec: 0, short: 'Oversampling' });

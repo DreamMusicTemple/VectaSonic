@@ -510,6 +510,7 @@ function VSEngineFactory() {
       /* arpeggiator: keys in the order pressed, keys physically down (for Latch), the step it started on, the last step played */
       this.keys = []; this.phys = []; this.tkeys = []; this.tks = []; this.arpK0 = 0; this.arpStep = -1e9; this.arpGate = 0; this.arpSeq = [];
       /* stage 3: glided keyboard note, velocity, output feedback / smoothing state */
+      this.dnote = 60; this.dgn = 60; this.dglj = true;
       this.gn = 60; this.glj = true; this.vel = 1; this.ecv = 0; this.fbx = 0; this.fby = 0; this.fh1 = 0; this.fh2 = 0; this.so1 = 0; this.so2 = 0;
       this.time = 0; this.beat = 0; this.note = 60; this.held = 0; this.mx = 0; this.my = 0; this.regen = 0;
       this.lv = new Float32Array(NL); this.chain = [];
@@ -638,6 +639,7 @@ function VSEngineFactory() {
         /* with the arpeggiator on, every timeline note sounding now is one of its keys (in the order they started) */
         const TK = this.tkeys, TS = this.tks, had = TK.length; TK.length = 0; TS.length = 0;
         if (P[501] >= 0.5) for (let l = 0; l < NL; l++) {
+          if (P[587 + l] >= 0.5) continue;   /* this layer skips the arpeggiator: its notes are its own */
           const nt = sg.notes[l];
           for (let j = 0; j < nt.length; j += 3) if (nt[j] <= b && b < nt[j] + nt[j + 1] && TK.indexOf(nt[j + 2]) < 0 && TK.length < 32) {
             let q = TK.length; while (q > 0 && TS[q - 1] > nt[j]) q--;
@@ -768,12 +770,13 @@ function VSEngineFactory() {
       const f0 = P[522] >= 0.5 ? P[1] / 60 * P[523] : P[b + 1];
       const pm = P[521] * Math.round(P[517]) * Math.pow(2, Math.round(P[516]) + P[515] / 1200);
       /* timeline notes go through the arpeggiator when it is on: those layers then follow it */
-      const viaArp = P[501] >= 0.5 && this.tkeys.length > 0;
-      L.inc = f0 * pm * (P[b + 18] >= 0.5 ? Math.pow(2, ((L.seq && !viaArp ? L.note : this.gn) - 60 + P[28] * P[29]) / 12) : 1) / this.sr;
+      /* Arp off on this layer (587 + layer): it plays the keys and its own notes directly while others arpeggiate */
+      const arpL = P[501] >= 0.5 && !(P[587 + (b - 100) / 100] >= 0.5), viaArp = arpL && this.tkeys.length > 0;
+      L.inc = f0 * pm * (P[b + 18] >= 0.5 ? Math.pow(2, ((L.seq && !viaArp ? L.note : P[501] >= 0.5 && !arpL ? this.dgn : this.gn) - 60 + P[28] * P[29]) / 12) : 1) / this.sr;
       /* pitch envelope: each note starts Pitch drop semitones away (98) and glides home over Pitch time (99); drums get their thump from this */
       L.kp = Math.exp(-4 / (this.sr * Math.max(0.001, P[b + 99])));
       /* envelope: gated by the layer's piano-roll notes, or by the keyboard when 'sound only while a key is held' is on; otherwise always open */
-      L.gt = L.seq && !viaArp ? L.held : P[501] >= 0.5 ? this.arpGate : P[6] >= 0.5 ? (this.held > 0 ? 1 : 0) : 1;
+      L.gt = L.seq && !viaArp ? L.held : arpL ? this.arpGate : P[6] >= 0.5 ? (this.held > 0 ? 1 : 0) : 1;
       L.ka = 1 / (Math.max(0.0005, P[b + 77]) * this.sr); L.kd = 1 - Math.exp(-4 / (this.sr * Math.max(0.002, P[b + 78])));
       L.kr = 1 - Math.exp(-4 / (this.sr * Math.max(0.002, P[b + 80]))); L.sus = P[b + 79];
       L.lvl = P[b] * (L.seq ? 1 : 1 - P[519] * (1 - this.vel)); L.phs = P[b + 2] / 360; L.gin = P[b + 19]; L.swap = P[b + 76] >= 0.5 ? 1 : 0;
@@ -1279,12 +1282,17 @@ function VSEngineFactory() {
       const P = this.P, arp = P[501] >= 0.5, was = this.phys.length;
       this.vel = vel === undefined ? 1 : vel < 0 ? 0 : vel > 1 ? 1 : vel;
       /* Glide (513) in Legato mode (514) only slides between overlapping keys; Legato (518) keeps the envelopes running */
-      if (P[514] >= 0.5 && was === 0) this.glj = true;
+      if (P[514] >= 0.5 && was === 0) { this.glj = true; this.dglj = true; }
       if (arp && P[508] >= 0.5 && !this.phys.length) this.keys.length = 0;   /* Latch: a new chord replaces the held one */
       if (this.phys.indexOf(nn) < 0 && this.phys.length < 32) this.phys.push(nn);
       if (this.keys.indexOf(nn) < 0 && this.keys.length < 32) { if (!this.keys.length) { this.arpK0 = -1; this.arpStep = -1e9; } this.keys.push(nn); }
       this.held++;
-      if (arp) return;
+      this.dnote = nn;   /* the key itself, for layers that skip the arpeggiator (587 + layer) */
+      if (arp) {
+        if (P[518] >= 0.5 && was > 0) return;
+        for (let i = 0; i < NL; i++) if (!this.L[i].seq && P[587 + i] >= 0.5) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; }
+        return;
+      }
       this.note = nn;
       if (P[518] >= 0.5 && was > 0) return;
       this.ntrig++;
@@ -1325,7 +1333,7 @@ function VSEngineFactory() {
       const id = k * 4 + sub;
       if (id !== this.arpStep) {
         this.arpStep = id;
-        if (!rest) { this.note = nn; if (P[512] >= 0.5 || sub === 0) { this.ntrig++; for (let i = 0; i < NL; i++) if (!this.L[i].seq || this.tkeys.length) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; } } }
+        if (!rest) { this.note = nn; if (P[512] >= 0.5 || sub === 0) { this.ntrig++; for (let i = 0; i < NL; i++) if ((!this.L[i].seq || this.tkeys.length) && !(P[587 + i] >= 0.5)) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; } } }
       }
       this.arpGate = !rest && inG ? 1 : 0;
     }
@@ -1361,6 +1369,8 @@ function VSEngineFactory() {
       /* Glide: the keyboard note slides to each new note over Glide time (global 513) */
       if (P[513] <= 0.0005 || this.glj) { this.gn = this.note; this.glj = false; }
       else this.gn += (this.note - this.gn) * (1 - Math.exp(-n / (this.sr * P[513])));
+      if (P[513] <= 0.0005 || this.dglj) { this.dgn = this.dnote; this.dglj = false; }
+      else this.dgn += (this.dnote - this.dgn) * (1 - Math.exp(-n / (this.sr * P[513])));
       this.ecv = Math.round(P[520]);
       for (let i = 0; i < NMOD; i++) this.runMod(this.lfo[i], dt);
       this.react(n, iL, iR);

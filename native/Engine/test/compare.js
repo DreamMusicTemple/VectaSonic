@@ -188,6 +188,14 @@ for (const [mode, rate, oct] of [[0, 2, 1], [2, 5, 2], [6, 3, 1], [5, 2, 3]]) {
   send({ t: 'song', bars: 16, loopOn: true, loopA: 0, loopB: 1, lanes: [], notes: [[0, 2, 60, 0.5, 1.5, 64, 1, 2, 67], [2, 2, 55], [], []] }); send({ t: 'play', on: 1, pos: 0 });
   run('timeline notes through the arpeggiator, mode ' + mode, 500);
 }
+// arpeggiator on some layers only: layer 2 skips it (keys held, then timeline notes)
+{
+  fresh(); send({ t: 'all', buf: base({ 501: 1, 502: 2, 503: 2, 504: 2, 506: 0.6, 588: 1, 6: 1, 197: 1, 297: 1, 177: 0.002, 178: 0.05, 179: 0.6, 180: 0.03, 277: 0.002, 278: 0.05, 279: 0.6, 280: 0.03 }) });
+  send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 }); send({ t: 'tab', l: 1, buf: table('Heart', 256), n: 256 });
+  send({ t: 'note', on: 1, n: 60 }); send({ t: 'note', on: 1, n: 64 }); send({ t: 'note', on: 1, n: 67 }); run('arp on layer 1 only, keys held', 300); send({ t: 'allNotesOff' });
+  send({ t: 'song', bars: 16, loopOn: true, loopA: 0, loopB: 1, lanes: [], notes: [[0, 2, 60, 0, 2, 64, 0, 2, 67], [0, 1, 48, 2, 2, 55], [], []] }); send({ t: 'play', on: 1, pos: 0 });
+  run('arp on layer 1 only, timeline notes', 400);
+}
 // copies keep the level: Duplicate (each layout), against Copies sound as drawn
 for (const [p1, p2, p3, keep] of [[0.2, 0.1, 0.8, 0], [0.5, 0.4, 0.6, 0], [0.3, 0.8, 0.7, 0], [0.3, 0.1, 0.8, 1]]) {
   fresh(); send({ t: 'all', buf: base({ 586: keep, 120: 1, 121: 1, 122: p1, 123: p2, 124: p3, 110: 0.9, 111: 0.9, 112: 0.9 }) }); send({ t: 'tab', l: 0, buf: table('Star', 256), n: 256 });

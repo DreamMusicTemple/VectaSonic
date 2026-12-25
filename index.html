@@ -921,6 +921,7 @@ function VSEngineFactory() {
       /* arpeggiator: keys in the order pressed, keys physically down (for Latch), the step it started on, the last step played */
       this.keys = []; this.phys = []; this.tkeys = []; this.tks = []; this.arpK0 = 0; this.arpStep = -1e9; this.arpGate = 0; this.arpSeq = [];
       /* stage 3: glided keyboard note, velocity, output feedback / smoothing state */
+      this.dnote = 60; this.dgn = 60; this.dglj = true;
       this.gn = 60; this.glj = true; this.vel = 1; this.ecv = 0; this.fbx = 0; this.fby = 0; this.fh1 = 0; this.fh2 = 0; this.so1 = 0; this.so2 = 0;
       this.time = 0; this.beat = 0; this.note = 60; this.held = 0; this.mx = 0; this.my = 0; this.regen = 0;
       this.lv = new Float32Array(NL); this.chain = [];
@@ -1049,6 +1050,7 @@ function VSEngineFactory() {
         /* with the arpeggiator on, every timeline note sounding now is one of its keys (in the order they started) */
         const TK = this.tkeys, TS = this.tks, had = TK.length; TK.length = 0; TS.length = 0;
         if (P[501] >= 0.5) for (let l = 0; l < NL; l++) {
+          if (P[587 + l] >= 0.5) continue;   /* this layer skips the arpeggiator: its notes are its own */
           const nt = sg.notes[l];
           for (let j = 0; j < nt.length; j += 3) if (nt[j] <= b && b < nt[j] + nt[j + 1] && TK.indexOf(nt[j + 2]) < 0 && TK.length < 32) {
             let q = TK.length; while (q > 0 && TS[q - 1] > nt[j]) q--;
@@ -1179,12 +1181,13 @@ function VSEngineFactory() {
       const f0 = P[522] >= 0.5 ? P[1] / 60 * P[523] : P[b + 1];
       const pm = P[521] * Math.round(P[517]) * Math.pow(2, Math.round(P[516]) + P[515] / 1200);
       /* timeline notes go through the arpeggiator when it is on: those layers then follow it */
-      const viaArp = P[501] >= 0.5 && this.tkeys.length > 0;
-      L.inc = f0 * pm * (P[b + 18] >= 0.5 ? Math.pow(2, ((L.seq && !viaArp ? L.note : this.gn) - 60 + P[28] * P[29]) / 12) : 1) / this.sr;
+      /* Arp off on this layer (587 + layer): it plays the keys and its own notes directly while others arpeggiate */
+      const arpL = P[501] >= 0.5 && !(P[587 + (b - 100) / 100] >= 0.5), viaArp = arpL && this.tkeys.length > 0;
+      L.inc = f0 * pm * (P[b + 18] >= 0.5 ? Math.pow(2, ((L.seq && !viaArp ? L.note : P[501] >= 0.5 && !arpL ? this.dgn : this.gn) - 60 + P[28] * P[29]) / 12) : 1) / this.sr;
       /* pitch envelope: each note starts Pitch drop semitones away (98) and glides home over Pitch time (99); drums get their thump from this */
       L.kp = Math.exp(-4 / (this.sr * Math.max(0.001, P[b + 99])));
       /* envelope: gated by the layer's piano-roll notes, or by the keyboard when 'sound only while a key is held' is on; otherwise always open */
-      L.gt = L.seq && !viaArp ? L.held : P[501] >= 0.5 ? this.arpGate : P[6] >= 0.5 ? (this.held > 0 ? 1 : 0) : 1;
+      L.gt = L.seq && !viaArp ? L.held : arpL ? this.arpGate : P[6] >= 0.5 ? (this.held > 0 ? 1 : 0) : 1;
       L.ka = 1 / (Math.max(0.0005, P[b + 77]) * this.sr); L.kd = 1 - Math.exp(-4 / (this.sr * Math.max(0.002, P[b + 78])));
       L.kr = 1 - Math.exp(-4 / (this.sr * Math.max(0.002, P[b + 80]))); L.sus = P[b + 79];
       L.lvl = P[b] * (L.seq ? 1 : 1 - P[519] * (1 - this.vel)); L.phs = P[b + 2] / 360; L.gin = P[b + 19]; L.swap = P[b + 76] >= 0.5 ? 1 : 0;
@@ -1690,12 +1693,17 @@ function VSEngineFactory() {
       const P = this.P, arp = P[501] >= 0.5, was = this.phys.length;
       this.vel = vel === undefined ? 1 : vel < 0 ? 0 : vel > 1 ? 1 : vel;
       /* Glide (513) in Legato mode (514) only slides between overlapping keys; Legato (518) keeps the envelopes running */
-      if (P[514] >= 0.5 && was === 0) this.glj = true;
+      if (P[514] >= 0.5 && was === 0) { this.glj = true; this.dglj = true; }
       if (arp && P[508] >= 0.5 && !this.phys.length) this.keys.length = 0;   /* Latch: a new chord replaces the held one */
       if (this.phys.indexOf(nn) < 0 && this.phys.length < 32) this.phys.push(nn);
       if (this.keys.indexOf(nn) < 0 && this.keys.length < 32) { if (!this.keys.length) { this.arpK0 = -1; this.arpStep = -1e9; } this.keys.push(nn); }
       this.held++;
-      if (arp) return;
+      this.dnote = nn;   /* the key itself, for layers that skip the arpeggiator (587 + layer) */
+      if (arp) {
+        if (P[518] >= 0.5 && was > 0) return;
+        for (let i = 0; i < NL; i++) if (!this.L[i].seq && P[587 + i] >= 0.5) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; }
+        return;
+      }
       this.note = nn;
       if (P[518] >= 0.5 && was > 0) return;
       this.ntrig++;
@@ -1736,7 +1744,7 @@ function VSEngineFactory() {
       const id = k * 4 + sub;
       if (id !== this.arpStep) {
         this.arpStep = id;
-        if (!rest) { this.note = nn; if (P[512] >= 0.5 || sub === 0) { this.ntrig++; for (let i = 0; i < NL; i++) if (!this.L[i].seq || this.tkeys.length) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; } } }
+        if (!rest) { this.note = nn; if (P[512] >= 0.5 || sub === 0) { this.ntrig++; for (let i = 0; i < NL; i++) if ((!this.L[i].seq || this.tkeys.length) && !(P[587 + i] >= 0.5)) { this.L[i].st = 0; this.L[i].pe = P[198 + i * 100]; } } }
       }
       this.arpGate = !rest && inG ? 1 : 0;
     }
@@ -1772,6 +1780,8 @@ function VSEngineFactory() {
       /* Glide: the keyboard note slides to each new note over Glide time (global 513) */
       if (P[513] <= 0.0005 || this.glj) { this.gn = this.note; this.glj = false; }
       else this.gn += (this.note - this.gn) * (1 - Math.exp(-n / (this.sr * P[513])));
+      if (P[513] <= 0.0005 || this.dglj) { this.dgn = this.dnote; this.dglj = false; }
+      else this.dgn += (this.dnote - this.dgn) * (1 - Math.exp(-n / (this.sr * P[513])));
       this.ecv = Math.round(P[520]);
       for (let i = 0; i < NMOD; i++) this.runMod(this.lfo[i], dt);
       this.react(n, iL, iR);
@@ -7305,6 +7315,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
   P(535, 'scope.depthShade', 'Far side dim', 0, 1, 0, { pct: 1, short: 'Depth darkness' });
   P(539, 'out.sound', 'Sound', 0, 2, 0, { disc: 1, dec: 0, short: 'Sound' });
   P(584, 'out.inputLevel', 'Input level', 0.01, 4, 1, { pct: 1, short: 'Input level' });
+  for (var al0 = 0; al0 < 4; al0++) P(587 + al0, 'layer' + (al0 + 1) + '.arpSkip', 'L' + (al0 + 1) + ' Skip arpeggiator', 0, 1, 0, { bool: 1, short: 'Skip arp', layer: al0 });
   P(586, 'out.copySound', 'Copies sound', 0, 1, 0, { disc: 1, dec: 0, short: 'Copies sound' });
   P(585, 'out.shapeLevel', 'Shape level', 0.01, 1, 1, { pct: 1, short: 'Shape level' });
   P(536, 'out.oversampling', 'Oversampling', 0, 2, 0, { disc: 1, dec: 0, short: 'Oversampling' });
@@ -8786,6 +8797,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       addsBlock(S.sel),
       slider(b, 'Level', 'insp'), freqRow(S.sel), slider(b + 2, 'Phase', 'insp'), slider(b + 3, 'Points', 'insp'),
       layerReact(S.sel),
+      gp(501) >= 0.5 ? h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Arpeggiator' }), arpSwitch(S.sel, 'Plays the arpeggio')) : null,
       sec('Translate'), trio(4), sec('Rotate'), trio(7),
       sec('Scale', btn(S.ui.link ? 'Linked' : 'Separate', function () { S.ui.link = !S.ui.link; save(); buildInsp(); }, 'mini', S.ui.link)), trio(10, linked),
       sec('Envelope'), slider(b + 77, 'Attack', 'insp'), slider(b + 78, 'Decay', 'insp'), slider(b + 79, 'Sustain', 'insp'), slider(b + 80, 'Release', 'insp'),
@@ -8925,18 +8937,26 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Oversampling' }), pick(536, 'oOver', 'Oversampling', [[0, 'Off'], [1, '2×'], [2, '4×']])),
       note('Feedback sends the output back into itself through a high-pass and a low-pass filter, for trails and echoes in the picture. Rotate turns the whole output. Clip level limits it, hard or (with Soft clipping) with a rounded edge. DC offset moves the picture. Smoothing softens sharp corners and harsh highs. Copies: with Duplicate, Grid, Zoom, Spin zoom or Fly-through, the picture shows the copies while the sound stays one shape at full level (Keep the level), or sounds as drawn, smaller and quieter. Far side dim draws the far side of 3D shapes dimmer on the scope; its low-pass smooths the dimming and its high-pass dims only where the depth changes quickly. Oversampling reads each shape 2 or 4 times per sample and averages, for cleaner sharp corners and jumps at high pitches, at 2 or 4 times the drawing work.'));
   }
+  /* which layers play the arpeggio: lit = the layer follows it; off = it plays the keys and its own notes directly */
+  function arpSwitch(l, label) {
+    var a = 587 + l, b = btn(label, function () { setParam(a, gp(a) >= 0.5 ? 0 : 1); }, 'mini');
+    var upd = function () { var on = !(gp(a) >= 0.5); b.classList.toggle('on', on); b.setAttribute('aria-pressed', on ? 'true' : 'false'); };
+    b.setAttribute('aria-label', 'Layer ' + (l + 1) + ' plays the arpeggio'); bind(a, upd, 'insp'); upd();
+    return b;
+  }
+  function arpLayers() { return h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Layers' }), h('div', { class: 'seg', role: 'group', 'aria-label': 'Layers that play the arpeggio' }, [0, 1, 2, 3].map(function (l) { return arpSwitch(l, 'L' + (l + 1)); }))); }
   /* Global > Arpeggiator */
   var ARPMODES = ['Up', 'Down', 'Up and down', 'Down and up', 'Up and down, ends twice', 'Random', 'As played', 'Converge (outside in)', 'Diverge (inside out)', 'Low note between each', 'High note between each'];
   var ARPRATES = ['1/32', '1/16 triplet', '1/16', '1/8 triplet', '1/16 dotted', '1/8', '1/4 triplet', '1/8 dotted', '1/4', '1/4 dotted', '1/2', '1 bar'];
   function arpBlock() {
     var on = gp(501) >= 0.5, out = [h('div', { class: 'trio' }, toggle(501, 'Arpeggiator', 'insp', 'grow'), on ? toggle(508, 'Latch', 'insp', 'grow') : null, on ? toggle(512, 'Retrigger', 'insp', 'grow') : null)];
-    if (on) out.push(
+    if (on) out.push(arpLayers(),
       h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Pattern' }), pick(502, 'arpMode', 'Arpeggiator pattern', ARPMODES.map(function (n, i) { return [i, n]; }))),
       h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Rate' }), pick(503, 'arpRate', 'Arpeggiator rate', ARPRATES.map(function (n, i) { return [i, n]; }))),
       h('div', { class: 'row' }, h('span', { class: 'lab', text: 'Octaves' }), pick(504, 'arpOct', 'Arpeggiator octaves', [[1, '1'], [2, '2'], [3, '3'], [4, '4']]),
         pick(505, 'arpOctDir', 'Octave direction', [[0, 'Up'], [1, 'Down'], [2, 'Both ways']])),
       slider(506, 'Gate', 'insp'), slider(507, 'Swing', 'insp'), slider(509, 'Repeats', 'insp'), slider(510, 'Rests', 'insp'), slider(511, 'Steps', 'insp', function (v) { return Math.round(v) ? Math.round(v) + ' then restart' : 'Whole pattern'; }));
-    out.push(note('Hold keys (on screen, MIDI or the piano roll in Keys) and the arpeggiator plays them one at a time in time with the tempo. It drives every layer that is not playing its own piano roll.'));
+    out.push(note('Hold keys (on screen or MIDI) and the arpeggiator plays them one at a time in time with the tempo; while the timeline plays, piano-roll notes count as held keys too. Layers: the lit layers play the arpeggio; a layer switched off plays the keys and its own notes directly.'));
     return h('div', { id: 'arpBox' }, out);
   }
   function maskBlock() {
@@ -10328,7 +10348,7 @@ var PRIVACY_POLICY = {"effective": "4 December 2026", "sections": [["1. Introduc
       'That is 7 global destinations and 97 on each layer, 395 in all.']],
     ['Keys', ['Keys opens an on-screen keyboard. With a hardware keyboard connected, the keys A W S E D F T G Y H U J K play one octave. Layers with Keytrack follow the note.']],
     ['Pitch bend and mod wheel', ['Two wheels sit to the left of the on-screen keyboard. Bend moves the pitch of every layer that follows the keys, over Bend range semitones (Global), and springs back to the middle when you let go. Mod stays where you leave it.', 'A MIDI pitch-bend wheel moves Bend, and MIDI CC 1 (the mod wheel on most keyboards) moves Mod, in the app and in both plug-ins.', 'Neither wheel does anything else on its own: pick Mod wheel or Pitch bend as the source of a Route (Global > Audio react and routes) to make it move an effect setting or a layer\'s rotation or position. Routes from the wheels work with Audio react off.']],
-    ['Arpeggiator', ['Global > Arpeggiator plays the keys you hold one at a time, in time with the tempo. While the timeline plays, the notes in the piano rolls count as held keys too: a chord drawn there is played as an arpeggio, and the layers playing those notes follow it. It drives every layer that is not playing its own piano roll. Hold keys on screen, on a MIDI keyboard or from the host.', 'Pattern: Up, Down, Up and down, Down and up, Up and down with both ends played twice, Random, As played (the order you pressed them), Converge (outside in), Diverge (inside out), and Low or High note between each.', 'Rate: 1/32 to one bar, including triplets and dotted notes. Octaves: 1 to 4, going up, down or both ways.', 'Gate: how long each note sounds. Swing: delays every second step. Repeats: plays each step 2, 3 or 4 times quickly. Rests: skips steps at random, the same ones on every pass. Steps: restarts the pattern after that many notes (0 plays the whole pattern).', 'Latch: the pattern keeps playing after you let go, until you play a new chord. Retrigger: every note restarts the envelopes; off, only the first of each group of repeats does.']],
+    ['Arpeggiator', ['Global > Arpeggiator plays the keys you hold one at a time, in time with the tempo. While the timeline plays, the notes in the piano rolls count as held keys too: a chord drawn there is played as an arpeggio, and the layers playing those notes follow it. Layers (L1 to L4, lit when on) chooses which layers play the arpeggio; a layer switched off plays held keys and its own piano-roll notes directly, so one layer can arpeggiate while another holds the chord or plays a bass line. The same switch is on each layer\'s page while the arpeggiator is on. It drives every layer that is not playing its own piano roll. Hold keys on screen, on a MIDI keyboard or from the host.', 'Pattern: Up, Down, Up and down, Down and up, Up and down with both ends played twice, Random, As played (the order you pressed them), Converge (outside in), Diverge (inside out), and Low or High note between each.', 'Rate: 1/32 to one bar, including triplets and dotted notes. Octaves: 1 to 4, going up, down or both ways.', 'Gate: how long each note sounds. Swing: delays every second step. Repeats: plays each step 2, 3 or 4 times quickly. Rests: skips steps at random, the same ones on every pass. Steps: restarts the pattern after that many notes (0 plays the whole pattern).', 'Latch: the pattern keeps playing after you let go, until you play a new chord. Retrigger: every note restarts the envelopes; off, only the first of each group of repeats does.']],
     ['Voice: glide, tuning and velocity', ['Global > Voice sets how the keyboard pitch moves and how every layer is tuned.', 'Glide slides the pitch from one note to the next over the time you set. With Glide only legato it only slides when you play a new key while still holding the last one; otherwise it jumps. Legato keeps the envelopes running when you play over a held key, so only the pitch changes.', 'Tune (cents), Octave, Harmonic (whole-number multiples of the frequency, for overtones) and Master rate change the pitch of every layer at once.', 'Velocity: how much softer key presses turn the level down. Curve: Linear, Log (the envelope opens quickly) or Exp (it opens slowly and swells).', 'Pitch from tempo: every layer\'s frequency comes from the tempo times Tempo ×, so the picture stays locked to the beat whatever the tempo.']],
     ['Output: feedback, stereo and clipping', ['Global > Output works on the final X and Y signal, after every layer is mixed.', 'Feedback sends the output back into itself through a High-pass and a Low-pass filter: low settings thicken the line, high settings leave trails and echoes. Stereo: X left and Y right (normal), Swapped, Mono, Mid and side, X only or Y only. Rotate turns the whole picture.', 'Clip level limits the signal; Soft clipping rounds the edge instead of cutting it flat. DC offset X and Y move the picture. Smoothing softens sharp corners and harsh highs. Gain sets the final level.', 'Far side dim draws the far side of 3D shapes dimmer on the scope, so depth reads at a glance. It changes the picture only, not the sound. Dim low-pass smooths the dimming; Dim high-pass dims only where the depth is changing quickly (Off at its end).', 'Oversampling (Off, 2× or 4×) draws each shape at 2 or 4 points per sample and filters the result back down, which removes much of the harsh, out-of-tune aliasing that sharp corners and jumps make at high pitches. It costs 2 or 4 times the drawing work.']],
     ['Spiral engine and Radar engine', ['Two scripts in Code > Library (Fractals, attractors and warps), each with a preset under Presets > Spirals. Scripts can now have up to 24 sliders.', 'Spiral engine: density (with Snap to whole turns), size, sharpness and its curve, morph between rings, a log spiral and a flower, 3D tilts and depth. Phase, Morph, the tilts, Rotate and the start point each have their own spin speed. Bounce draws out and back in. Size pulse swells it in time with the beat.', 'Radar engine: spokes, laps and direction, flat disc or cylinder, sharpness, bend, inner and outer length and depth, protrude (with an extra up-and-down amount), and Ratio, which bunches the drawing toward the centre or the rim. Return chooses how the beam gets back to the centre. Ring cut lifts the pen between spokes, Phase invert draws every other spoke inward, Spiral layout turns the fan into a spiral, and Tunnel invert turns the depth inside out.']]

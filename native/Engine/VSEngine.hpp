@@ -81,6 +81,7 @@ public:
     // arpeggiator: keys in the order pressed, keys physically down (for Latch), start step, last step played; fixed storage
     double keys[32] = { 0 }, phys[32] = { 0 }, tkeys[32] = { 0 }, tks[32] = { 0 }; int nkeys = 0, nphys = 0, ntk = 0; long long arpK0 = 0; long long arpStep = -1000000000; int arpGate = 0; bool arpFresh = true;
     // stage 3: glided keyboard note, velocity, output feedback / smoothing state
+    double dnote = 60, dgn = 60; bool dglj = true;   // the key itself, for layers that skip the arpeggiator
     double gn = 60; bool glj = true; double vel = 1; int ecv = 0; double fbx = 0, fby = 0, fh1 = 0, fh2 = 0, so1 = 0, so2 = 0;
     double arpE[128] = { 0 }, arpS[256] = { 0 };
     float lv[NL] = { 0, 0, 0, 0 };
@@ -247,12 +248,17 @@ public:
     void noteOn(double nn, double v = 1) {
         const bool arp = P[501] >= 0.5; const int was = nphys;
         vel = v < 0 ? 0 : v > 1 ? 1 : v;
-        if (P[514] >= 0.5 && was == 0) glj = true;   // Glide in Legato mode only slides between overlapping keys
+        if (P[514] >= 0.5 && was == 0) { glj = true; dglj = true; }   // Glide in Legato mode only slides between overlapping keys
         if (arp && P[508] >= 0.5 && !nphys) nkeys = 0;                 // Latch: a new chord replaces the held one
         if (findIn(phys, nphys, nn) < 0 && nphys < 32) phys[nphys++] = nn;
         if (findIn(keys, nkeys, nn) < 0 && nkeys < 32) { if (!nkeys) { arpFresh = true; arpStep = -1000000000; } keys[nkeys++] = nn; }
         held++;
-        if (arp) return;
+        dnote = nn;
+        if (arp) {
+            if (P[518] >= 0.5 && was > 0) return;
+            for (int i = 0; i < NL; i++) if (!L[i].seq && P[587 + i] >= 0.5) { L[i].st = 0; L[i].pe = P[198 + i * 100]; }
+            return;
+        }
         note = nn;
         if (P[518] >= 0.5 && was > 0) return;           // Legato: the envelopes keep running
         ntrig++;
@@ -298,7 +304,7 @@ public:
         const long long id = k * 4 + sub;
         if (id != arpStep) {
             arpStep = id;
-            if (!rest) { note = nn; if (P[512] >= 0.5 || sub == 0) { ntrig++; for (int i = 0; i < NL; i++) if (!L[i].seq || ntk) { L[i].st = 0; L[i].pe = P[198 + i * 100]; } } }
+            if (!rest) { note = nn; if (P[512] >= 0.5 || sub == 0) { ntrig++; for (int i = 0; i < NL; i++) if ((!L[i].seq || ntk) && !(P[587 + i] >= 0.5)) { L[i].st = 0; L[i].pe = P[198 + i * 100]; } } }
         }
         arpGate = !rest && inG ? 1 : 0;
     }
@@ -375,6 +381,8 @@ public:
         // Glide: the keyboard note slides to each new note over Glide time (global 513)
         if (P[513] <= 0.0005 || glj) { gn = note; glj = false; }
         else gn += (note - gn) * (1 - std::exp(-n / (sr * (double)P[513])));
+        if (P[513] <= 0.0005 || dglj) { dgn = dnote; dglj = false; }
+        else dgn += (dnote - dgn) * (1 - std::exp(-n / (sr * (double)P[513])));
         ecv = (int)jsRound(P[520]);
         for (int i = 0; i < NMOD; i++) runLfo(lfo[i], dt);
         react(n, iL, iR);
@@ -587,6 +595,7 @@ private:
             // with the arpeggiator on, every timeline note sounding now is one of its keys (in the order they started)
             const int had = ntk; ntk = 0;
             if (P[501] >= 0.5) for (int l = 0; l < NL; l++) {
+                if (P[587 + l] >= 0.5) continue;   // this layer skips the arpeggiator
                 const std::vector<double>& nt = sg.notes[l];
                 for (int j = 0; j < (int)nt.size(); j += 3) if (nt[j] <= b && b < nt[j] + nt[j + 1] && findIn(tkeys, ntk, nt[j + 2]) < 0 && ntk < 32) {
                     int q = ntk; while (q > 0 && tks[q - 1] > nt[j]) { tkeys[q] = tkeys[q - 1]; tks[q] = tks[q - 1]; q--; }
@@ -814,11 +823,12 @@ private:
         // Voice: Tempo lock (522), Master rate (521), Harmonic (517), Octave (516), Tune in cents (515)
         const double f0 = P[522] >= 0.5 ? (double)P[1] / 60 * (double)P[523] : (double)P[b + 1];
         const double pm = (double)P[521] * jsRound(P[517]) * std::pow(2.0, jsRound(P[516]) + (double)P[515] / 1200);
-        const bool viaArp = P[501] >= 0.5 && ntk > 0;   // timeline notes go through the arpeggiator when it is on
-        y.inc = f0 * pm * (P[b + 18] >= 0.5 ? std::pow(2.0, ((y.seq && !viaArp ? y.note : gn) - 60 + P[28] * P[29]) / 12) : 1) / sr;
+        // Arp off on this layer (587 + layer): it plays the keys and its own notes directly while others arpeggiate
+        const bool arpL = P[501] >= 0.5 && !(P[587 + (b - 100) / 100] >= 0.5), viaArp = arpL && ntk > 0;
+        y.inc = f0 * pm * (P[b + 18] >= 0.5 ? std::pow(2.0, ((y.seq && !viaArp ? y.note : P[501] >= 0.5 && !arpL ? dgn : gn) - 60 + P[28] * P[29]) / 12) : 1) / sr;
         // pitch envelope: each note starts Pitch drop semitones away (98) and glides home over Pitch time (99)
         y.kp = std::exp(-4 / (sr * std::max(0.001, (double)P[b + 99])));
-        y.gt = y.seq && !viaArp ? y.held : P[501] >= 0.5 ? arpGate : P[6] >= 0.5 ? (held > 0 ? 1 : 0) : 1;
+        y.gt = y.seq && !viaArp ? y.held : arpL ? arpGate : P[6] >= 0.5 ? (held > 0 ? 1 : 0) : 1;
         y.ka = 1 / (std::max(0.0005, (double)P[b + 77]) * sr); y.kd = 1 - std::exp(-4 / (sr * std::max(0.002, (double)P[b + 78])));
         y.kr = 1 - std::exp(-4 / (sr * std::max(0.002, (double)P[b + 80]))); y.sus = P[b + 79];
         y.lvl = (double)P[b] * (y.seq ? 1 : 1 - (double)P[519] * (1 - vel)); y.phs = P[b + 2] / 360.0; y.gin = P[b + 19]; y.swap = P[b + 76] >= 0.5 ? 1 : 0;
